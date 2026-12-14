@@ -20,6 +20,28 @@
 
 ---
 
+## 界面预览
+
+### 1. 百题斩刷题主界面（深色模式 · 原生 LaTeX 公式 · AI 教练点拨与多轮追问）
+![百题斩刷题主界面](docs/screenshots/01_slash_dark.png)
+
+### 2. AI 错题诊断 Bento 可视化仪表盘（深色模式 · 护眼米色纸张主题）
+<table>
+  <tr>
+    <td><img src="docs/screenshots/02_dashboard_dark.png" alt="AI 诊断仪表盘 - 深色模式" /></td>
+    <td><img src="docs/screenshots/03_dashboard_beige.png" alt="AI 诊断仪表盘 - 护眼米色模式" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>深色模式 · 6 宫格 KPI + 错因环形饼图 + 章节风险排行 + 易混卡 + 冲刺清单</sub></td>
+    <td align="center"><sub>护眼米色纸张模式 · 低刺眼度长时间复盘体验</sub></td>
+  </tr>
+</table>
+
+### 3. 全科 AI 智能导入题库（Apple Vision 离线 OCR + 结构化 Skill 变量自动生成）
+![AI 智能导入题库](docs/screenshots/04_import_light.png)
+
+---
+
 ## 核心特性
 
 ### 1. 纯原生低疲劳刷题体验（百题斩模式）

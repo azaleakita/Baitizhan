@@ -417,8 +417,9 @@ private struct MathNodeView: View {
                         .offset(x: 3, y: -fontSize * 0.28)
                 }
                 Text("√")
-                    .font(.system(size: fontSize * 1.15, weight: .light, design: .serif))
+                    .font(.system(size: fontSize * 1.12, weight: .regular))
                     .foregroundStyle(color)
+                    .fixedSize()
                 VStack(spacing: 1.5) {
                     Rectangle()
                         .fill(color.opacity(0.85))
