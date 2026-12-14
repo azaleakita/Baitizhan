@@ -41,8 +41,8 @@ public static class AiService
         [JsonPropertyName("choices")] public List<Choice>? Choices { get; set; }
         public sealed class Choice
         {
-            [JsonPropertyName("delta")] public Delta? Delta { get; set; }
-            public sealed class Delta
+            [JsonPropertyName("delta")] public DeltaMsg? Delta { get; set; }
+            public sealed class DeltaMsg
             {
                 [JsonPropertyName("content")] public string? Content { get; set; }
                 [JsonPropertyName("reasoning_content")] public string? ReasoningContent { get; set; }

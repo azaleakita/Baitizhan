@@ -18,7 +18,7 @@ public static class BankRecognitionEngine
         [JsonPropertyName("focusDimensions")] public string? FocusDimensions { get; set; }
     }
 
-    private sealed class AiOptionDto
+    public sealed class AiOptionDto
     {
         [JsonPropertyName("key")] public string? Key { get; set; }
         [JsonPropertyName("text")] public string? Text { get; set; }
