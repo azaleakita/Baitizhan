@@ -40,9 +40,14 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
       - name: Publish Baitizhan WinUI 3 (Blank Edition, win-x64)
         working-directory: windows
-        run: dotnet publish AIExamSlash.csproj -c Release -r win-x64 -p:Platform=x64 -p:DefineConstants=BLANK_EDITION --self-contained true -o dist/Baitizhan_WinUI3_win-x64
+        run: |
+          dotnet restore AIExamSlash.csproj -r win-x64
+          msbuild AIExamSlash.csproj /t:Publish /p:Configuration=Release /p:Platform=x64 /p:RuntimeIdentifier=win-x64 /p:SelfContained=true /p:DefineConstants=BLANK_EDITION /p:PublishDir=dist\Baitizhan_WinUI3_win-x64\
 
       - name: Package Windows Release ZIP
         run: |
