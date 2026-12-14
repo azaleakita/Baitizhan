@@ -177,21 +177,21 @@ public static class BankRecognitionEngine
         string model,
         CancellationToken ct = default)
     {
-        var sys = $"""
-你是高精度题库结构化抽取引擎（科目：《{subjectName}》）。
+        var sys = $$"""
+你是高精度题库结构化抽取引擎（科目：《{{subjectName}}》）。
 请从用户提供的原始文本中识别并提取所有题目，严格只输出一个 JSON 数组（禁止任何解释或代码块标记），每道题格式如下：
 [
-  {{
+  {
     "type": "单选题/多选题/判断题/填空题/简答题（五选一）",
     "chapterLabel": "所属章节或主题名（尽量简短统一）",
     "stem": "完整清晰的题干（去掉前导题号）",
-    "options": [{{"key":"A","text":"选项内容"}},{{"key":"B","text":"选项内容"}}],
+    "options": [{"key":"A","text":"选项内容"},{"key":"B","text":"选项内容"}],
     "answer": "标准答案（单选A-D；多选如ABC；判断填对或错；填空/简答填标准答案；若原文无答案请准确推算）",
     "explanation": "简明准确的答案解析（20-80字）",
     "knowledgePoint": "该题考查的核心知识点（4-12字）"
-  }}
+  }
 ]
-注意：判断题 options 固定为 [{{"key":"对","text":"正确"}},{{"key":"错","text":"错误"}}]，填空/简答题 options 为 []；若原文是纯笔记，自动转化为高质量自测题。
+注意：判断题 options 固定为 [{"key":"对","text":"正确"},{"key":"错","text":"错误"}]，填空/简答题 options 为 []；若原文是纯笔记，自动转化为高质量自测题。
 """;
         var reply = await AiService.SendAsync(urlString, apiKey, model, sys, chunk, temperature: 0.15, maxTokens: 3200, ct: ct);
         var slice = AiService.ExtractJsonSlice(reply, '[', ']');
