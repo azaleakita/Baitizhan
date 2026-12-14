@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="AIExamSlash.Pages.ImportBankPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer x:Name="PageRoot" VerticalScrollBarVisibility="Auto">
+        <StackPanel MaxWidth="960" HorizontalAlignment="Stretch" Padding="28" Spacing="18">
+
+            <Grid>
+                <StackPanel Spacing="4">
+                    <TextBlock Text="AI 智能导入题库（全科支持）" FontSize="22" FontWeight="SemiBold"/>
+                    <TextBlock Text="导入任意学科的试卷、题库或复习笔记，AI 自动识别题目并生成专属结构化诊断提示词" FontSize="13.5" Opacity="0.72"/>
+                </StackPanel>
+                <Button x:Name="GoApiBtn" Content="先去配置 API Key" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" Visibility="Collapsed" Click="GoApiBtn_Click"/>
+            </Grid>
+
+            <!-- 导入输入卡片 -->
+            <Border x:Name="InputCard" CornerRadius="14" Padding="20" BorderThickness="1">
+                <StackPanel Spacing="14">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <ComboBox x:Name="TargetModeCombo" Width="210" SelectedIndex="0" SelectionChanged="TargetModeCombo_SelectionChanged">
+                            <ComboBoxItem Content="创建为新科目题库"/>
+                            <ComboBoxItem Content="追加到已有科目"/>
+                        </ComboBox>
+                        <TextBox x:Name="HintNameBox" Grid.Column="1" PlaceholderText="科目名称（留空则由 AI 自动识别）"/>
+                        <ComboBox x:Name="ExistingBankCombo" Grid.Column="1" Visibility="Collapsed" HorizontalAlignment="Stretch"/>
+                    </Grid>
+
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <Button Click="PickFileBtn_Click" CornerRadius="8">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE8E5;" FontSize="14"/>
+                                <TextBlock Text="选择本地文件（DOCX / TXT / MD / HTML / MHTML / JSON / CSV）"/>
+                            </StackPanel>
+                        </Button>
+                        <TextBlock x:Name="SelectedFileText" FontSize="12.5" Opacity="0.72" VerticalAlignment="Center"/>
+                    </StackPanel>
+
+                    <TextBox
+                        x:Name="RawTextBox"
+                        AcceptsReturn="True"
+                        TextWrapping="Wrap"
+                        MinHeight="170"
+                        MaxHeight="250"
+                        ScrollViewer.VerticalScrollBarVisibility="Auto"
+                        PlaceholderText="可直接粘贴任何学科的题目、试卷、超星/雨课堂复制内容，或复习笔记（AI 会自动整理成标准单选/多选/判断/填空/简答题）…"/>
+
+                    <StackPanel Orientation="Horizontal" Spacing="14" VerticalAlignment="Center">
+                        <Button x:Name="StartRecognizeBtn" Style="{StaticResource AccentButtonStyle}" Padding="18,8" CornerRadius="8" Click="StartRecognizeBtn_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <FontIcon Glyph="&#xE945;" FontSize="14"/>
+                                <TextBlock x:Name="StartBtnLabel" Text="开始 AI 识别并生成学科模板"/>
+                            </StackPanel>
+                        </Button>
+                        <StackPanel x:Name="ProgressPanel" Visibility="Collapsed" Spacing="4" Width="320">
+                            <TextBlock x:Name="ProgressStatusText" FontSize="12" Opacity="0.75"/>
+                            <ProgressBar x:Name="RecognizeProgressBar" Minimum="0" Maximum="100" Value="0"/>
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 错误提示 -->
+            <Border x:Name="ErrorBanner" Visibility="Collapsed" CornerRadius="12" Padding="14">
+                <TextBlock x:Name="ErrorText" FontSize="13.5" TextWrapping="Wrap"/>
+            </Border>
+
+            <!-- 识别结果预览卡片 -->
+            <Border x:Name="PreviewCard" Visibility="Collapsed" CornerRadius="14" Padding="20" BorderThickness="1">
+                <StackPanel Spacing="16">
+                    <Grid>
+                        <TextBlock x:Name="PreviewTitleText" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <Button
+                            Content="保存科目并立即开始刷题"
+                            Style="{StaticResource AccentButtonStyle}"
+                            HorizontalAlignment="Right"
+                            Padding="18,8"
+                            CornerRadius="8"
+                            Click="SaveBankBtn_Click"/>
+                    </Grid>
+
+                    <!-- AI 自动生成的学科画像变量 -->
+                    <Border x:Name="ProfilePanel" CornerRadius="12" Padding="14">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="AI 自动生成的学科画像（已自动填充进不可变 Skill 模板变量）" FontSize="13.5" FontWeight="SemiBold"/>
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="DraftNameBox" Header="科目名称 {{SUBJECT_NAME}}"/>
+                                <TextBox x:Name="DraftTaxonomyBox" Grid.Column="1" Header="错因维度 {{ERROR_TAXONOMY}}（用 / 分隔）"/>
+                            </Grid>
+                            <TextBox x:Name="DraftScopeBox" Header="学科覆盖范围 {{SUBJECT_SCOPE}}"/>
+                            <TextBox x:Name="DraftFocusBox" Header="考查提分重点 {{REVIEW_FOCUS}}"/>
+
+                            <Expander Header="预览该科目自动生成的最终 AI 系统提示词（结构锁定）" HorizontalAlignment="Stretch">
+                                <TextBlock x:Name="RenderedPromptPreview" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" IsTextSelectionEnabled="True" Opacity="0.8"/>
+                            </Expander>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 题目抽样预览 -->
+                    <StackPanel Spacing="8">
+                        <TextBlock x:Name="SampleListHeader" Text="题目抽样预览" FontSize="13.5" FontWeight="SemiBold" Opacity="0.78"/>
+                        <StackPanel x:Name="SampleQuestionsPanel" Spacing="8"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>

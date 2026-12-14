@@ -1,0 +1,51 @@
+name: Build macOS & Windows Releases
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-macos:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Baitizhan (macOS SwiftUI)
+        run: bash macos/build_mac_swiftui.sh
+
+      - name: Build TaskSlip (macOS SwiftUI)
+        run: bash taskslip/build.sh
+
+      - name: Package macOS Release ZIP
+        run: |
+          mkdir -p dist/macos
+          cp -R "百题斩.app" dist/macos/
+          cp -R "taskslip/TaskSlip.app" dist/macos/
+          ditto -c -k --sequesterRsrc --keepParent dist/macos dist/Baitizhan_TaskSlip_macOS_arm64.zip
+
+      - name: Upload macOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Baitizhan-macOS-arm64
+          path: dist/Baitizhan_TaskSlip_macOS_arm64.zip
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Publish Baitizhan WinUI 3 (Blank Edition, win-x64)
+        working-directory: windows
+        run: dotnet publish AIExamSlash.csproj -c Release -r win-x64 -p:Platform=x64 -p:DefineConstants=BLANK_EDITION --self-contained true -o dist/Baitizhan_WinUI3_win-x64
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Baitizhan-Windows-WinUI3-x64
+          path: windows/dist/Baitizhan_WinUI3_win-x64

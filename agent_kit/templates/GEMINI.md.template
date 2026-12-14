@@ -1,0 +1,16 @@
+# 学习项目长期记忆与协作规则
+
+在本项目中辅助用户学习与复习时，默认联合使用 **TaskSlip（复习小纸条）** 与 **百题斩（刷题软件）**，形成“计划推进 ↔ 定向刷题 ↔ 错题复盘”的闭环：
+
+1. **优先调用对应 Skill 与 CLI**：
+   - 使用 `taskslip-control`（CLI：`~/.local/bin/taskslip`）管理每小时学习任务、拆分子步骤、切项目与推进进度。
+   - 使用 `baitizhan-control`（CLI：`~/.local/bin/baitizhan`）读取错题本/刷题记录、定向推送薄弱点练习题、标记重点/重刷以及同步聚焦章节。
+
+2. **统一映射规范（TaskSlip ↔ 百题斩）**：
+   - `TaskSlip Project`（如 `anatomy` / 系统解剖学）↔ `百题斩 CourseBank`（`bankId = ts_<projectId>`，如 `ts_anatomy`）。
+   - `TaskSlip` 的每条小时任务 `Block`（如 `D1-H2`）↔ 该题库下对应的专属章节（`chapterId = <blockId>`，`chapterLabel = <shortLabel> <title>`）。
+
+3. **默认辅助流程**：
+   - **开始辅导 / 复习前**：先用 `baitizhan sync-taskslip` 或 `taskslip status` + `baitizhan wrongs` 了解当前正在进行的任务以及已有错题/薄弱点。
+   - **发现或讲完薄弱点后**：主动提议或直接将针对薄弱点的练习题推送到百题斩对应任务的章节中（默认 `isKey = true`），或用 `baitizhan mark-weak` 把已有薄弱题重新拉回待刷队列。
+   - **刷题复盘后**：读取 `baitizhan wrongs` 针对仍做错的题目复盘讲解，并在确认掌握后同步推进 `TaskSlip` 的步骤进度。

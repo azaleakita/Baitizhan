@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Optional
+
+SUPPORT_DIR = Path.home() / "Library" / "Application Support" / "TaskSlip"
+RUNTIME_JSON = SUPPORT_DIR / "runtime.json"
+DEFAULT_URL = "http://127.0.0.1:17321"
+
+NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def find_app_bundle() -> Optional[Path]:
+    candidates = [
+        Path("/Applications/TaskSlip.app"),
+        Path.home() / "Applications" / "TaskSlip.app",
+    ]
+    resolved_self = Path(__file__).resolve()
+    # If running from TaskSlip.app/Contents/Resources/bin/taskslip
+    if len(resolved_self.parents) >= 4 and resolved_self.parents[3].suffix == ".app":
+        candidates.append(resolved_self.parents[3])
+    candidates.extend([
+        Path("/Users/icarus/Documents/antigravity/学习/复习小纸条/TaskSlip.app"),
+        Path("/Users/icarus/Documents/antigravity/学习/复习小纸条/复习小纸条.app"),
+    ])
+    for c in candidates:
+        if c.exists():
+            return c
+    return None
+
+
+def resolve_base_url() -> str:
+    env_port = os.environ.get("TASKSLIP_PORT")
+    if env_port:
+        return f"http://127.0.0.1:{env_port}"
+    if RUNTIME_JSON.exists():
+        try:
+            data = json.loads(RUNTIME_JSON.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("url"), str):
+                return data["url"].rstrip("/")
+        except Exception:
+            pass
+    return DEFAULT_URL
+
+
+def http_get(base_url: str, path: str, timeout: float = 2.0):
+    req = urllib.request.Request(f"{base_url}{path}", method="GET")
+    with NO_PROXY_OPENER.open(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def http_post(base_url: str, path: str, payload: dict, timeout: float = 2.5):
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        f"{base_url}{path}",
+        data=data,
+        headers={"Content-Type": "application/json; charset=utf-8"},
+        method="POST",
+    )
+    try:
+        with NO_PROXY_OPENER.open(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", errors="replace")
+        try:
+            return json.loads(raw)
+        except Exception:
+            return {"ok": False, "status": e.code, "error": raw}
+
+
+def ensure_running() -> str:
+    base_url = resolve_base_url()
+    try:
+        res = http_get(base_url, "/health", timeout=0.6)
+        if res.get("ok"):
+            return base_url
+    except Exception:
+        pass
+
+    app_bundle = find_app_bundle()
+    if app_bundle is None:
+        raise RuntimeError("TaskSlip.app not found in /Applications, ~/Applications, or workspace")
+
+    subprocess.run(["open", str(app_bundle)], check=True)
+    deadline = time.time() + 3.5
+    while time.time() < deadline:
+        time.sleep(0.15)
+        base_url = resolve_base_url()
+        try:
+            res = http_get(base_url, "/health", timeout=0.5)
+            if res.get("ok"):
+                return base_url
+        except Exception:
+            continue
+    raise RuntimeError("TaskSlip did not respond on loopback HTTP within 3.5 seconds")
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="taskslip",
+        description="Control the macOS floating study/task slip (TaskSlip.app) across projects",
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("status", help="Get current status JSON")
+    sub.add_parser("list", help="List blocks in the active project")
+    sub.add_parser("projects", help="List all registered projects")
+
+    p_proj = sub.add_parser("project", help="Switch, create, or delete a project")
+    proj_sub = p_proj.add_subparsers(dest="proj_cmd", required=True)
+    p_proj_use = proj_sub.add_parser("use", help="Switch to (or auto-create) a project")
+    p_proj_use.add_argument("slug", help="Project identifier slug (e.g. anatomy, thesis, default)")
+    p_proj_use.add_argument("--name", default=None, help="Display name")
+    p_proj_use.add_argument("--menu-label", default=None, help="Short menu bar label")
+    p_proj_use.add_argument("--file", dest="tasks_file", default=None, help="Custom tasks JSON path")
+
+    p_proj_del = proj_sub.add_parser("delete", help="Delete a project (keeps at least 1)")
+    p_proj_del.add_argument("slug", help="Project identifier slug")
+
+    p_push = sub.add_parser("push", help="Push or replace an active task block")
+    p_push.add_argument("title", help="Main task title")
+    p_push.add_argument("-p", "--project", default=None, help="Target project slug (auto-creates if new)")
+    p_push.add_argument("--project-name", default=None, help="Display name if creating a new project")
+    p_push.add_argument("--menu-label", default=None, help="Short menu bar label if creating a new project")
+    p_push.add_argument("-s", "--step", action="append", default=[], help="Sub-step (repeatable)")
+    p_push.add_argument("-m", "--minutes", type=int, default=None, help="Start focus countdown in minutes")
+    p_push.add_argument("-l", "--label", default=None, help="Short badge label (default: NOW)")
+    p_push.add_argument("--id", dest="block_id", default=None, help="Block ID (default: AGENT-LIVE)")
+    p_push.add_argument("--day-label", default=None, help="Day label")
+    p_push.add_argument("--time-range", default=None, help="Time range string e.g. 15:30–16:30")
+
+    p_upd = sub.add_parser("update", help="Update current block title and/or active step text")
+    p_upd.add_argument("--title", default=None)
+    p_upd.add_argument("--step", dest="step_text", default=None)
+
+    sub.add_parser("done", help="Mark current sub-step completed")
+
+    p_sel = sub.add_parser("select", help="Select a block by ID")
+    p_sel.add_argument("block_id")
+
+    sub.add_parser("next", help="Switch to next block")
+    sub.add_parser("prev", help="Switch to previous block")
+
+    p_timer = sub.add_parser("timer", help="Set focus timer minutes or 'reset'")
+    p_timer.add_argument("value", help="Minutes (integer) or 'reset'")
+
+    p_mode = sub.add_parser("mode", help="Set display mode")
+    p_mode.add_argument("mode", choices=["compact", "expanded", "mini"])
+
+    p_move = sub.add_parser("move", help="Move slip to preset or (x, y) coordinates")
+    p_move.add_argument("preset", nargs="?", choices=["top-center", "top-left", "top-right"])
+    p_move.add_argument("--x", type=float, default=None)
+    p_move.add_argument("--y", type=float, default=None)
+
+    sub.add_parser("show", help="Show the floating slip")
+    sub.add_parser("hide", help="Hide the floating slip")
+    sub.add_parser("reload", help="Reload active project's JSON file")
+
+    args = parser.parse_args()
+    base_url = ensure_running()
+
+    if args.cmd == "status":
+        out = http_get(base_url, "/status")
+    elif args.cmd == "list":
+        out = http_get(base_url, "/blocks")
+    elif args.cmd == "projects":
+        out = http_get(base_url, "/projects")
+    elif args.cmd == "project":
+        if args.proj_cmd == "use":
+            payload = {"action": "select_project", "project": args.slug}
+            if args.name:
+                payload["name"] = args.name
+            if args.menu_label:
+                payload["menuBarLabel"] = args.menu_label
+            if args.tasks_file:
+                payload["tasksFile"] = str(Path(args.tasks_file).expanduser().resolve())
+            out = http_post(base_url, "/action", payload)
+        elif args.proj_cmd == "delete":
+            out = http_post(base_url, "/action", {"action": "delete_project", "project": args.slug})
+        else:
+            parser.error("Unknown project subcommand")
+            return
+    elif args.cmd == "push":
+        payload = {"action": "push", "title": args.title, "steps": args.step}
+        if args.project:
+            payload["project"] = args.project
+        if args.project_name:
+            payload["projectName"] = args.project_name
+        if args.menu_label:
+            payload["menuBarLabel"] = args.menu_label
+        if args.minutes is not None:
+            payload["minutes"] = args.minutes
+        if args.label is not None:
+            payload["label"] = args.label
+        if args.block_id is not None:
+            payload["id"] = args.block_id
+        if args.day_label is not None:
+            payload["dayLabel"] = args.day_label
+        if args.time_range is not None:
+            payload["timeRange"] = args.time_range
+        out = http_post(base_url, "/action", payload)
+    elif args.cmd == "update":
+        payload = {"action": "update"}
+        if args.title is not None:
+            payload["title"] = args.title
+        if args.step_text is not None:
+            payload["stepText"] = args.step_text
+        out = http_post(base_url, "/action", payload)
+    elif args.cmd == "done":
+        out = http_post(base_url, "/action", {"action": "complete_step"})
+    elif args.cmd == "select":
+        out = http_post(base_url, "/action", {"action": "select_block", "id": args.block_id})
+    elif args.cmd == "next":
+        out = http_post(base_url, "/action", {"action": "next_block"})
+    elif args.cmd == "prev":
+        out = http_post(base_url, "/action", {"action": "prev_block"})
+    elif args.cmd == "timer":
+        if args.value == "reset":
+            out = http_post(base_url, "/action", {"action": "reset_timer"})
+        else:
+            mins = int(args.value)
+            out = http_post(base_url, "/action", {"action": "timer", "minutes": mins})
+    elif args.cmd == "mode":
+        out = http_post(base_url, "/action", {"action": "mode", "mode": args.mode})
+    elif args.cmd == "move":
+        if args.preset:
+            out = http_post(base_url, "/action", {"action": "move", "preset": args.preset})
+        elif args.x is not None and args.y is not None:
+            out = http_post(base_url, "/action", {"action": "move", "x": args.x, "y": args.y})
+        else:
+            parser.error("move requires a preset (top-center|top-left|top-right) or both --x and --y")
+            return
+    elif args.cmd == "show":
+        out = http_post(base_url, "/action", {"action": "show"})
+    elif args.cmd == "hide":
+        out = http_post(base_url, "/action", {"action": "hide"})
+    elif args.cmd == "reload":
+        out = http_post(base_url, "/action", {"action": "reload"})
+    else:
+        parser.error(f"Unknown command: {args.cmd}")
+        return
+
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    if isinstance(out, dict) and out.get("ok") is False:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

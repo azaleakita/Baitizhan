@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="AIExamSlash.Pages.StatsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer x:Name="PageRoot" VerticalScrollBarVisibility="Auto">
+        <StackPanel MaxWidth="820" HorizontalAlignment="Stretch" Padding="28" Spacing="20">
+            <TextBlock x:Name="TitleText" Text="刷题记录与薄弱分布" FontSize="22" FontWeight="SemiBold"/>
+
+            <Grid x:Name="TopMetricsGrid" ColumnSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+            </Grid>
+
+            <Border x:Name="ChapterCard" CornerRadius="14" Padding="20" BorderThickness="1">
+                <StackPanel Spacing="14">
+                    <Grid>
+                        <TextBlock x:Name="ChapterTitleText" Text="章节薄弱度分布" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        <Button Content="查看 AI 诊断仪表盘" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Right" CornerRadius="8" Click="GoAiBtn_Click"/>
+                    </Grid>
+                    <StackPanel x:Name="ChapterBarsPanel" Spacing="14"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

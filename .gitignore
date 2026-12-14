@@ -1,0 +1,16 @@
+.DS_Store
+._*
+*.app/
+*.dmg
+*.zip
+dist/
+windows/bin/
+windows/obj/
+.vs/
+.vscode/
+*.user
+runtime.json
+questions.json
+bank_*.json
+state_*.json
+prefs.json

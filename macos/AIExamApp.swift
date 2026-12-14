@@ -1,0 +1,275 @@
+import SwiftUI
+import AppKit
+
+@main
+struct AIExamMacApp: App {
+    @StateObject private var store = ExamStore()
+
+    var body: some Scene {
+        WindowGroup {
+            RootSplitView()
+                .environmentObject(store)
+                .frame(minWidth: 960, minHeight: 650)
+                .preferredColorScheme(store.themeMode.preferredScheme)
+                .onAppear {
+                    LocalControlServer.shared.start(store: store)
+                }
+        }
+        .windowToolbarStyle(.unified)
+        .defaultSize(width: 1160, height: 780)
+    }
+}
+
+struct RootSplitView: View {
+    @EnvironmentObject var store: ExamStore
+    @State private var selection: SidebarDestination? = .slashAll
+    @State private var showBankSwitcher: Bool = false
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $selection) {
+                Section("题库分类") {
+                    sidebarRow(title: "全部题目", subtitle: "待刷 \(store.activePracticeQuestions.count) 题", icon: "books.vertical")
+                        .tag(SidebarDestination.slashAll)
+
+                    ForEach(store.activeChapters) { ch in
+                        let rem = store.remainingCountForChapter(ch.id)
+                        sidebarRow(title: ch.label, subtitle: rem == ch.count ? "\(ch.count) 题" : "待刷 \(rem) / \(ch.count) 题", icon: ch.icon)
+                            .tag(SidebarDestination.slashChapter(ch.id, ch.label))
+                    }
+                }
+
+                Section("错题与掌握") {
+                    sidebarRow(title: "错题本", subtitle: "\(store.wrongQuestions.count) 题", icon: "exclamationmark.triangle")
+                        .tag(SidebarDestination.slashWrong)
+                    sidebarRow(title: "已掌握", subtitle: "\(store.masteredQuestions.count) 题", icon: "checkmark.seal.fill")
+                        .tag(SidebarDestination.slashMastered)
+                    sidebarRow(title: "收藏", subtitle: "\(store.favorites.count) 题", icon: "star")
+                        .tag(SidebarDestination.slashFavorites)
+                    sidebarRow(title: "全册检索", subtitle: "关键词查找", icon: "magnifyingglass")
+                        .tag(SidebarDestination.bankSearch)
+                }
+
+                Section("分析与管理") {
+                    sidebarRow(title: "刷题记录", subtitle: "累计 \(store.totalAttempts) 次", icon: "chart.bar")
+                        .tag(SidebarDestination.stats)
+                    sidebarRow(
+                        title: "AI 诊断",
+                        subtitle: store.isAutoDiagnosing ? "正在自动分析..." : (store.hasUnreadAiReport ? "有新诊断建议 ✨" : "可视化仪表盘"),
+                        icon: "wand.and.stars",
+                        showDot: store.hasUnreadAiReport
+                    )
+                        .tag(SidebarDestination.aiDiagnosis)
+                    sidebarRow(title: "导入题库", subtitle: "AI 识别全科", icon: "square.and.arrow.down")
+                        .tag(SidebarDestination.importBank)
+                    sidebarRow(title: "设置", subtitle: "API · 模板 · 科目", icon: "gearshape")
+                        .tag(SidebarDestination.settings)
+                }
+            }
+            .listStyle(.sidebar)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    Divider()
+                    Button {
+                        showBankSwitcher.toggle()
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: store.activeBank.icon)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 28, height: 28)
+                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.accentColor.opacity(0.14)))
+
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(store.banks.isEmpty ? "请导入题库" : store.activeBank.name)
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text(store.banks.isEmpty ? "点击导入第一个科目" : "共 \(store.allQuestions.count) 题 · 切换题库")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: .infinity)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.05)))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 10)
+                    .popover(isPresented: $showBankSwitcher, arrowEdge: .top) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("切换科目题库")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 8)
+                                .padding(.top, 4)
+
+                            ForEach(store.banks) { bank in
+                                let isCurrent = bank.id == store.activeBankId
+                                Button {
+                                    store.selectBank(bank.id)
+                                    if case .slashChapter = selection {
+                                        selection = .slashAll
+                                    }
+                                    showBankSwitcher = false
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: bank.icon)
+                                            .font(.system(size: 14))
+                                            .foregroundStyle(isCurrent ? Color.accentColor : Color.secondary)
+                                            .frame(width: 20)
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(bank.name)
+                                                .font(.callout.weight(isCurrent ? .semibold : .regular))
+                                                .foregroundStyle(.primary)
+                                            Text("\(bank.questionCount) 题")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                        Spacer()
+                                        if isCurrent {
+                                            Image(systemName: "checkmark")
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                    }
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 7)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isCurrent ? Color.accentColor.opacity(0.12) : Color.clear))
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            Divider()
+                                .padding(.vertical, 2)
+
+                            Button {
+                                showBankSwitcher = false
+                                selection = .importBank
+                            } label: {
+                                Label("AI 智能导入新科目 / 题库…", systemImage: "plus.circle.fill")
+                                    .font(.callout.weight(.medium))
+                                    .foregroundStyle(Color.accentColor)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(10)
+                        .frame(width: 240)
+                    }
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 225, ideal: 248, max: 295)
+        } detail: {
+            detailContent
+        }
+        .onChange(of: selection) { _, newVal in
+            if let v = newVal {
+                store.currentNavigation = v
+            }
+        }
+        .onChange(of: store.externalNavigationRequest) { _, req in
+            if let req {
+                selection = req
+                store.currentNavigation = req
+                store.externalNavigationRequest = nil
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var detailContent: some View {
+        switch selection ?? .slashAll {
+        case .slashAll:
+            SlashPracticeView(
+                scopeTitle: "\(store.activeBank.name) · 全部题目",
+                baseQuestions: store.activePracticeQuestions,
+                onGoAi: { selection = .aiDiagnosis },
+                onGoImport: { selection = .importBank },
+                onGoSettings: { selection = .settings }
+            )
+        case .slashChapter(let chId, let title):
+            SlashPracticeView(
+                scopeTitle: "\(store.activeBank.name) · \(title)",
+                baseQuestions: store.activePracticeQuestions.filter { $0.chapterId == chId },
+                onGoAi: { selection = .aiDiagnosis },
+                onGoImport: { selection = .importBank },
+                onGoSettings: { selection = .settings }
+            )
+        case .slashWrong:
+            SlashPracticeView(
+                scopeTitle: "\(store.activeBank.name) · 错题本",
+                baseQuestions: store.wrongQuestions,
+                onGoAi: { selection = .aiDiagnosis },
+                onGoImport: { selection = .importBank },
+                onGoSettings: { selection = .settings }
+            )
+        case .slashMastered:
+            SlashPracticeView(
+                scopeTitle: "\(store.activeBank.name) · 已掌握",
+                baseQuestions: store.masteredQuestions,
+                isMasteredScope: true,
+                onGoAi: { selection = .aiDiagnosis },
+                onGoImport: { selection = .importBank },
+                onGoSettings: { selection = .settings }
+            )
+        case .slashFavorites:
+            SlashPracticeView(
+                scopeTitle: "\(store.activeBank.name) · 收藏",
+                baseQuestions: store.allQuestions.filter { store.favorites.contains($0.id) },
+                onGoAi: { selection = .aiDiagnosis },
+                onGoImport: { selection = .importBank },
+                onGoSettings: { selection = .settings }
+            )
+        case .bankSearch:
+            BankSearchView()
+        case .stats:
+            StatsView { selection = .aiDiagnosis }
+        case .aiDiagnosis:
+            AiDiagnosisView { selection = .settings }
+        case .importBank:
+            BankImportView(
+                onGoSettings: { selection = .settings },
+                onImportedAndSwitch: { selection = .slashAll }
+            )
+        case .settings:
+            SettingsView { selection = .importBank }
+        }
+    }
+
+    private func sidebarRow(title: String, subtitle: String, icon: String, showDot: Bool = false) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.body)
+                .foregroundStyle(showDot ? Color.accentColor : Color.secondary)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.body)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(showDot ? Color.accentColor : Color.secondary)
+            }
+            if showDot {
+                Spacer()
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 7, height: 7)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}

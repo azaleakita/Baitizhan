@@ -1,0 +1,458 @@
+#!/usr/bin/env python3
+"""
+baitizhan — Global CLI for controlling 百题斩.app and syncing with TaskSlip.app.
+Communicates with 百题斩.app over strict localhost (127.0.0.1) with proxy disabled.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+APP_PATH = "/Applications/百题斩.app"
+RUNTIME_PATH = os.path.expanduser("~/Library/Application Support/AIExamSlashBlank/runtime.json")
+TASKSLIP_RUNTIME_PATH = os.path.expanduser("~/Library/Application Support/TaskSlip/runtime.json")
+
+NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def read_port(runtime_file: str, default_port: int) -> int:
+    try:
+        with open(runtime_file, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            port = int(data.get("port", default_port))
+            if 1024 <= port <= 65535:
+                return port
+    except Exception:
+        pass
+    return default_port
+
+
+def http_json(port: int, method: str, path: str, body=None, timeout: float = 4.0):
+    url = f"http://127.0.0.1:{port}{path}"
+    data = None
+    headers = {"Accept": "application/json"}
+    if body is not None:
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json; charset=utf-8"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with NO_PROXY_OPENER.open(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8")
+        return json.loads(raw)
+
+
+def ensure_app_running(timeout: float = 8.0) -> int:
+    port = read_port(RUNTIME_PATH, 17322)
+    try:
+        res = http_json(port, "GET", "/health", timeout=0.8)
+        if res.get("ok"):
+            return port
+    except Exception:
+        pass
+
+    if not os.path.exists(APP_PATH):
+        print(json.dumps({"ok": False, "error": f"{APP_PATH} not found"}, ensure_ascii=False))
+        sys.exit(1)
+
+    subprocess.run(["open", "-g", "-a", APP_PATH], check=False)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        time.sleep(0.25)
+        port = read_port(RUNTIME_PATH, 17322)
+        try:
+            res = http_json(port, "GET", "/health", timeout=0.8)
+            if res.get("ok"):
+                return port
+        except Exception:
+            continue
+
+    print(json.dumps({"ok": False, "error": "百题斩.app failed to respond on localhost"}, ensure_ascii=False))
+    sys.exit(1)
+
+
+def print_json(obj):
+    print(json.dumps(obj, ensure_ascii=False, indent=2))
+
+
+def read_text_source(path_or_dash: str) -> str:
+    if path_or_dash == "-":
+        return sys.stdin.read()
+    with open(path_or_dash, "r", encoding="utf-8") as f:
+        return f.read()
+
+
+def cmd_status(args):
+    port = ensure_app_running()
+    print_json(http_json(port, "GET", "/status"))
+
+
+def cmd_banks(args):
+    port = ensure_app_running()
+    print_json(http_json(port, "GET", "/banks"))
+
+
+def cmd_wrongs(args):
+    port = ensure_app_running()
+    q = {}
+    if args.bank:
+        q["bankId"] = args.bank
+    if args.chapter:
+        q["chapterId"] = args.chapter
+    if args.limit:
+        q["limit"] = str(args.limit)
+    qs = ("?" + urllib.parse.urlencode(q)) if q else ""
+    print_json(http_json(port, "GET", "/wrongs" + qs))
+
+
+def cmd_questions(args):
+    port = ensure_app_running()
+    q = {"scope": args.scope}
+    if args.bank:
+        q["bankId"] = args.bank
+    if args.chapter:
+        q["chapterId"] = args.chapter
+    if args.query:
+        q["q"] = args.query
+    if args.limit:
+        q["limit"] = str(args.limit)
+    print_json(http_json(port, "GET", "/questions?" + urllib.parse.urlencode(q)))
+
+
+def cmd_upsert_bank(args):
+    port = ensure_app_running()
+    payload = {
+        "action": "upsert_bank",
+        "bankId": args.bank_id,
+        "name": args.name,
+        "switchTo": args.switch,
+    }
+    if args.icon:
+        payload["icon"] = args.icon
+    if args.domain:
+        payload["domainDescription"] = args.domain
+    if args.focus:
+        payload["focusDimensions"] = args.focus
+    print_json(http_json(port, "POST", "/action", payload))
+
+
+def cmd_push_json(args):
+    port = ensure_app_running()
+    raw = read_text_source(args.source)
+    parsed = json.loads(raw)
+    if isinstance(parsed, dict) and "questions" in parsed:
+        payload = dict(parsed)
+        payload["action"] = "push_questions"
+    elif isinstance(parsed, list):
+        payload = {"action": "push_questions", "questions": parsed}
+    else:
+        print_json({"ok": False, "error": "Input JSON must be a list of questions or an object with 'questions'"})
+        sys.exit(1)
+
+    if args.bank:
+        payload["bankId"] = args.bank
+    if args.bank_name:
+        payload["bankName"] = args.bank_name
+    if args.chapter:
+        payload["chapterId"] = args.chapter
+    if args.chapter_label:
+        payload["chapterLabel"] = args.chapter_label
+    if args.tag:
+        payload["tag"] = args.tag
+    if args.source_label:
+        payload["source"] = args.source_label
+    if args.no_key:
+        payload["isKey"] = False
+    elif "isKey" not in payload:
+        payload["isKey"] = True
+    if args.switch:
+        payload["switchTo"] = True
+
+    print_json(http_json(port, "POST", "/action", payload, timeout=15.0))
+
+
+def cmd_mark_weak(args):
+    port = ensure_app_running()
+    payload = {
+        "action": "mark_weak",
+        "isKey": not args.clear,
+        "unmarkMastered": not args.no_unmaster,
+    }
+    if args.bank:
+        payload["bankId"] = args.bank
+    if args.ids:
+        payload["questionIds"] = [int(x.strip()) for x in args.ids.split(",") if x.strip()]
+    if args.keyword:
+        payload["keyword"] = args.keyword
+    if args.tag:
+        payload["tag"] = args.tag
+    print_json(http_json(port, "POST", "/action", payload))
+
+
+def cmd_focus(args):
+    port = ensure_app_running()
+    payload = {"action": "navigate", "activate": args.activate}
+    if args.bank:
+        payload["bankId"] = args.bank
+    if args.chapter:
+        payload["chapterId"] = args.chapter
+    if args.chapter_label:
+        payload["chapterLabel"] = args.chapter_label
+    if args.view:
+        payload["view"] = args.view
+    print_json(http_json(port, "POST", "/action", payload))
+
+
+def cmd_set_diagnosis(args):
+    port = ensure_app_running()
+    report = read_text_source(args.source)
+    payload = {"action": "set_diagnosis", "report": report, "markUnread": True}
+    if args.bank:
+        payload["bankId"] = args.bank
+    print_json(http_json(port, "POST", "/action", payload))
+
+
+def cmd_delete_bank(args):
+    port = ensure_app_running()
+    print_json(http_json(port, "POST", "/action", {"action": "delete_bank", "bankId": args.bank_id}))
+
+
+def cmd_update_question(args):
+    port = ensure_app_running()
+    payload = {"action": "update_question", "questionId": args.question_id}
+    if args.bank:
+        payload["bankId"] = args.bank
+    if args.stem is not None:
+        payload["stem"] = args.stem
+    if args.type is not None:
+        payload["type"] = args.type
+    if args.chapter is not None:
+        payload["chapterId"] = args.chapter
+    if args.chapter_label is not None:
+        payload["chapterLabel"] = args.chapter_label
+    if args.answer is not None:
+        payload["answer"] = args.answer
+    if args.explanation is not None:
+        payload["explanation"] = args.explanation
+    if args.kp is not None:
+        payload["knowledgePoint"] = args.kp
+    if args.tag is not None:
+        payload["tag"] = args.tag
+    if args.key:
+        payload["isKey"] = True
+    elif args.no_key:
+        payload["isKey"] = False
+    if args.options_json:
+        payload["options"] = json.loads(args.options_json)
+    print_json(http_json(port, "POST", "/action", payload))
+
+
+def cmd_delete_questions(args):
+    port = ensure_app_running()
+    qids = [int(x.strip()) for x in args.ids.split(",") if x.strip()]
+    payload = {"action": "delete_questions", "questionIds": qids}
+    if args.bank:
+        payload["bankId"] = args.bank
+    print_json(http_json(port, "POST", "/action", payload))
+
+
+def ensure_taskslip_status(timeout: float = 5.0):
+    ts_port = read_port(TASKSLIP_RUNTIME_PATH, 17321)
+    try:
+        return http_json(ts_port, "GET", "/status", timeout=1.5)
+    except Exception:
+        pass
+    if os.path.exists("/Applications/TaskSlip.app"):
+        subprocess.run(["open", "-g", "-a", "/Applications/TaskSlip.app"], check=False)
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            time.sleep(0.25)
+            ts_port = read_port(TASKSLIP_RUNTIME_PATH, 17321)
+            try:
+                return http_json(ts_port, "GET", "/status", timeout=1.2)
+            except Exception:
+                continue
+    raise RuntimeError(f"Failed to reach TaskSlip on 127.0.0.1:{ts_port}")
+
+
+def cmd_sync_taskslip(args):
+    try:
+        ts_status = ensure_taskslip_status()
+    except Exception as e:
+        print_json({"ok": False, "error": str(e)})
+        sys.exit(1)
+
+    project_id = ts_status.get("activeProject") or "default"
+    project_name = ts_status.get("projectName") or project_id
+    active_block = ts_status.get("activeBlock") or {}
+    block_id = active_block.get("id") or ts_status.get("activeBlockId") or ""
+    short_label = active_block.get("shortLabel") or ""
+    block_title = active_block.get("title") or ""
+    chapter_label = f"{short_label} {block_title}".strip() if (short_label or block_title) else block_id
+
+    btz_port = ensure_app_running()
+    default_bank_id = f"ts_{project_id}"
+    bank_id = args.bank or default_bank_id
+
+    # 若未显式指定 --bank 且 ts_<projectId> 尚不存在，优先复用同名已有题库避免重复科目
+    if not args.bank:
+        existing_banks = (http_json(btz_port, "GET", "/banks") or {}).get("banks", [])
+        if not any(b.get("id") == default_bank_id for b in existing_banks):
+            same_name = next((b for b in existing_banks if (b.get("name") or "").strip() == project_name.strip()), None)
+            if same_name:
+                bank_id = same_name["id"]
+
+    # 1. Ensure matching CourseBank exists
+    upsert_res = http_json(btz_port, "POST", "/action", {
+        "action": "upsert_bank",
+        "bankId": bank_id,
+        "name": project_name,
+        "domainDescription": f"与 TaskSlip 项目「{project_name}」联动的同步题库",
+        "switchTo": True
+    })
+
+    # 2. Check existing questions in this bank & chapter
+    q_params = urllib.parse.urlencode({"bankId": bank_id, "chapterId": block_id, "scope": "all", "limit": "5"})
+    chapter_qs = http_json(btz_port, "GET", "/questions?" + q_params)
+    wrongs = http_json(btz_port, "GET", "/wrongs?" + urllib.parse.urlencode({"bankId": bank_id, "chapterId": block_id, "limit": "20"}))
+
+    # 3. Navigate 百题斩 to matching chapter (or all if chapter has no questions yet)
+    nav_payload = {"action": "navigate", "bankId": bank_id, "activate": args.activate}
+    if block_id and chapter_qs.get("totalMatched", 0) > 0:
+        nav_payload["chapterId"] = block_id
+        nav_payload["chapterLabel"] = chapter_label
+    else:
+        nav_payload["view"] = "all"
+    http_json(btz_port, "POST", "/action", nav_payload)
+
+    print_json({
+        "ok": True,
+        "taskslip": {
+            "projectId": project_id,
+            "projectName": project_name,
+            "blockId": block_id,
+            "chapterLabel": chapter_label,
+            "currentStep": ts_status.get("currentStep"),
+        },
+        "baitizhan": {
+            "bankId": bank_id,
+            "bankName": upsert_res.get("name", project_name),
+            "bankTotalQuestions": upsert_res.get("questionCount", 0),
+            "chapterQuestionCount": chapter_qs.get("totalMatched", 0),
+            "chapterWrongOrKeyCount": wrongs.get("totalMatched", 0),
+        }
+    })
+
+
+def main():
+    p = argparse.ArgumentParser(prog="baitizhan", description="Control 百题斩.app and sync with TaskSlip.app")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("status", help="Inspect current 百题斩 state").set_defaults(func=cmd_status)
+    sub.add_parser("banks", help="List all banks and chapters").set_defaults(func=cmd_banks)
+
+    pw = sub.add_parser("wrongs", help="Read wrong/key questions and AI diagnosis")
+    pw.add_argument("--bank", help="Bank ID (defaults to active)")
+    pw.add_argument("--chapter", help="Chapter ID")
+    pw.add_argument("--limit", type=int, default=50)
+    pw.set_defaults(func=cmd_wrongs)
+
+    pq = sub.add_parser("questions", help="Query questions")
+    pq.add_argument("--bank", help="Bank ID (defaults to active)")
+    pq.add_argument("--chapter", help="Chapter ID")
+    pq.add_argument("--scope", default="all", choices=["all", "wrong", "key", "mastered", "favorites", "unmastered"])
+    pq.add_argument("-q", "--query", help="Keyword filter")
+    pq.add_argument("--limit", type=int, default=50)
+    pq.set_defaults(func=cmd_questions)
+
+    pub = sub.add_parser("upsert-bank", help="Create or update a subject bank")
+    pub.add_argument("bank_id")
+    pub.add_argument("--name", required=True)
+    pub.add_argument("--icon")
+    pub.add_argument("--domain")
+    pub.add_argument("--focus")
+    pub.add_argument("--switch", action="store_true")
+    pub.set_defaults(func=cmd_upsert_bank)
+
+    pp = sub.add_parser("push-json", help="Push questions JSON (file path or '-' for stdin)")
+    pp.add_argument("source", help="JSON file path or '-' for stdin")
+    pp.add_argument("--bank", help="Target bank ID (auto-creates if missing)")
+    pp.add_argument("--bank-name", help="Display name if auto-creating bank")
+    pp.add_argument("--chapter", help="Default chapterId (e.g. TaskSlip blockId)")
+    pp.add_argument("--chapter-label", help="Default chapterLabel")
+    pp.add_argument("--tag", help="Tag for pushed questions")
+    pp.add_argument("--source-label", help="Source label (default: Antigravity)")
+    pp.add_argument("--no-key", action="store_true", help="Do not mark pushed questions as isKey=true")
+    pp.add_argument("--switch", action="store_true", help="Switch UI to the pushed bank & chapter")
+    pp.set_defaults(func=cmd_push_json)
+
+    pm = sub.add_parser("mark-weak", help="Mark questions as weak/key and return them to practice queue")
+    pm.add_argument("--bank", help="Bank ID")
+    pm.add_argument("--ids", help="Comma-separated question IDs")
+    pm.add_argument("--keyword", help="Match questions by keyword")
+    pm.add_argument("--tag", help="Tag to apply")
+    pm.add_argument("--clear", action="store_true", help="Unset isKey instead of setting it")
+    pm.add_argument("--no-unmaster", action="store_true", help="Keep mastered status unchanged")
+    pm.set_defaults(func=cmd_mark_weak)
+
+    pf = sub.add_parser("focus", help="Switch active bank / chapter / view in UI")
+    pf.add_argument("--bank")
+    pf.add_argument("--chapter")
+    pf.add_argument("--chapter-label")
+    pf.add_argument("--view", choices=["all", "wrong", "mastered", "favorites", "search", "stats", "diagnosis", "import", "settings"])
+    pf.add_argument("--activate", action="store_true", help="Bring 百题斩 window to front")
+    pf.set_defaults(func=cmd_focus)
+
+    pd = sub.add_parser("set-diagnosis", help="Write an AI diagnosis report into a bank")
+    pd.add_argument("source", help="Text file path or '-' for stdin")
+    pd.add_argument("--bank")
+    pd.set_defaults(func=cmd_set_diagnosis)
+
+    pdel = sub.add_parser("delete-bank", help="Delete a custom bank by ID")
+    pdel.add_argument("bank_id")
+    pdel.set_defaults(func=cmd_delete_bank)
+
+    puq = sub.add_parser("update-question", help="Update a single question in place")
+    puq.add_argument("question_id", type=int)
+    puq.add_argument("--bank", help="Bank ID (defaults to active)")
+    puq.add_argument("--stem")
+    puq.add_argument("--type")
+    puq.add_argument("--chapter")
+    puq.add_argument("--chapter-label")
+    puq.add_argument("--answer")
+    puq.add_argument("--explanation")
+    puq.add_argument("--kp", help="knowledgePoint")
+    puq.add_argument("--tag")
+    puq.add_argument("--key", action="store_true")
+    puq.add_argument("--no-key", action="store_true")
+    puq.add_argument("--options-json", help='JSON array e.g. [{"key":"A","text":"..."}]')
+    puq.set_defaults(func=cmd_update_question)
+
+    pdq = sub.add_parser("delete-questions", help="Delete specific questions by comma-separated IDs")
+    pdq.add_argument("--bank", help="Bank ID (defaults to active)")
+    pdq.add_argument("--ids", required=True, help="Comma-separated question IDs")
+    pdq.set_defaults(func=cmd_delete_questions)
+
+    ps = sub.add_parser("sync-taskslip", help="Sync active TaskSlip project & block to 百题斩 bank & chapter")
+    ps.add_argument("--bank", help="Override target bank ID")
+    ps.add_argument("--activate", action="store_true", help="Bring 百题斩 window to front")
+    ps.set_defaults(func=cmd_sync_taskslip)
+
+    args = p.parse_args()
+    try:
+        args.func(args)
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")
+        print(err_body or json.dumps({"ok": False, "error": str(e)}))
+        sys.exit(1)
+    except Exception as e:
+        print_json({"ok": False, "error": str(e)})
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

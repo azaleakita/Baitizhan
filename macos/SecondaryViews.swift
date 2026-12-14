@@ -1,0 +1,504 @@
+import SwiftUI
+
+// MARK: - 1. 全册题库检索（动态全科适配）
+
+struct BankSearchView: View {
+    @EnvironmentObject var store: ExamStore
+    @State private var query: String = ""
+    @State private var selectedChapter: String = "全部"
+    @State private var onlyWrong: Bool = false
+
+    @Environment(\.colorScheme) private var colorScheme
+    private var palette: SurfacePalette { SurfacePalette.forMode(store.themeMode, systemScheme: colorScheme) }
+
+    private var filtered: [Question] {
+        let kw = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return store.allQuestions.filter { q in
+            if selectedChapter != "全部" && q.chapterId != selectedChapter { return false }
+            if onlyWrong && !store.isWrongOrKey(q) { return false }
+            if !kw.isEmpty {
+                let hay = "\(q.stem) \(q.answer) \(q.explanation) \(q.knowledgePoint) \(q.source) \(q.chapterLabel)".lowercased()
+                if !hay.contains(kw) { return false }
+            }
+            return true
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Picker("章节", selection: $selectedChapter) {
+                    Text("全部章节").tag("全部")
+                    ForEach(store.activeChapters) { ch in
+                        Text("\(ch.label)（\(ch.count)）").tag(ch.id)
+                    }
+                }
+                .frame(maxWidth: 260)
+
+                Toggle("仅看错题/重点", isOn: $onlyWrong)
+                    .toggleStyle(.checkbox)
+
+                Spacer()
+
+                Text("共 \(filtered.count) / \(store.allQuestions.count) 题")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.textSecondary)
+            }
+            .padding(.horizontal, 28)
+            .padding(.vertical, 12)
+
+            Divider()
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ForEach(filtered) { q in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack {
+                                Text("\(q.chapterLabel) · \(q.source) · \(q.type) · #\(q.id)")
+                                    .font(.caption)
+                                    .foregroundStyle(palette.textSecondary)
+                                Spacer()
+                                if store.isWrongOrKey(q) {
+                                    Text("错题/重点")
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(Color.orange)
+                                }
+                                Button {
+                                    store.toggleFavorite(q.id)
+                                } label: {
+                                    Image(systemName: store.favorites.contains(q.id) ? "star.fill" : "star")
+                                        .foregroundStyle(store.favorites.contains(q.id) ? Color.orange : palette.textSecondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            MathTextView(
+                                rawText: q.stem,
+                                fontSize: 15.5,
+                                weight: .semibold,
+                                color: palette.textPrimary,
+                                lineSpacing: 4,
+                                selectable: true
+                            )
+
+                            if !q.options.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ForEach(q.options) { opt in
+                                        let isRight = q.type == "多选题" ? q.answer.contains(opt.key) : opt.key == q.answer
+                                        MathTextView(
+                                            rawText: q.type == "判断题" ? opt.text : "\(opt.key). \(opt.text)",
+                                            fontSize: 13.5,
+                                            weight: .regular,
+                                            color: isRight ? Color.green : palette.textSecondary,
+                                            lineSpacing: 3,
+                                            selectable: false
+                                        )
+                                    }
+                                }
+                            }
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                MathTextView(
+                                    rawText: "正确答案：\(q.answer)",
+                                    fontSize: 13.5,
+                                    weight: .semibold,
+                                    color: Color.accentColor,
+                                    lineSpacing: 3,
+                                    selectable: true
+                                )
+                                MathTextView(
+                                    rawText: q.explanation,
+                                    fontSize: 13.5,
+                                    weight: .regular,
+                                    color: palette.textSecondary,
+                                    lineSpacing: 4,
+                                    selectable: true
+                                )
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.cardHover))
+                        }
+                        .padding(16)
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(palette.cardFill))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 1))
+                    }
+                }
+                .padding(.horizontal, 28)
+                .padding(.vertical, 16)
+            }
+        }
+        .background(palette.canvas)
+        .navigationTitle("\(store.activeBank.name) · 全册题库")
+        .searchable(text: $query, prompt: "搜索 \(store.allQuestions.count) 道题干、答案、知识点或解析")
+        .onChange(of: store.activeBankId) { _, _ in selectedChapter = "全部" }
+    }
+}
+
+// MARK: - 2. 刷题记录与统计（动态全科适配）
+
+struct StatsView: View {
+    @EnvironmentObject var store: ExamStore
+    let onGoAi: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    private var palette: SurfacePalette { SurfacePalette.forMode(store.themeMode, systemScheme: colorScheme) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 14) {
+                    statCard(title: "全册总题量", value: "\(store.allQuestions.count)")
+                    statCard(title: "错题/重点", value: "\(store.wrongQuestions.count)")
+                    statCard(title: "已收藏", value: "\(store.favorites.count)")
+                    statCard(title: "本机刷题次数", value: "\(store.totalAttempts)")
+                }
+
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("\(store.activeBank.name) · 章节薄弱度分布")
+                            .font(.headline)
+                            .foregroundStyle(palette.textPrimary)
+                        Spacer()
+                        Button {
+                            onGoAi()
+                        } label: {
+                            Label("查看 AI 诊断仪表盘", systemImage: "wand.and.stars")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+
+                    ForEach(store.activeChapters) { ch in
+                        let chQs = store.allQuestions.filter { $0.chapterId == ch.id }
+                        let chWr = chQs.filter { store.isWrongOrKey($0) }
+                        let pct = chQs.isEmpty ? 0.0 : Double(chWr.count) / Double(chQs.count)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(ch.label)
+                                    .font(.callout.weight(.medium))
+                                    .foregroundStyle(palette.textPrimary)
+                                Spacer()
+                                Text("错题/重点 \(chWr.count) / \(chQs.count) 题（\(Int(round(pct * 100)))%）")
+                                    .font(.subheadline)
+                                    .foregroundStyle(palette.textSecondary)
+                            }
+                            ProgressView(value: pct)
+                                .tint(.orange)
+                        }
+                    }
+                }
+                .padding(20)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.cardFill))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 1))
+            }
+            .frame(maxWidth: 780)
+            .frame(maxWidth: .infinity)
+            .padding(28)
+        }
+        .background(palette.canvas)
+        .navigationTitle("刷题记录")
+    }
+
+    private func statCard(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(palette.textSecondary)
+            Text(value)
+                .font(.title.weight(.semibold).monospacedDigit())
+                .foregroundStyle(palette.textPrimary)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(palette.cardFill))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 1))
+    }
+}
+
+// MARK: - 3. 设置、科目管理与结构化 Skill 模板
+
+struct SettingsView: View {
+    @EnvironmentObject var store: ExamStore
+    let onGoImport: () -> Void
+
+    @State private var testStatus: String = ""
+    @State private var isTesting: Bool = false
+    @State private var showClearConfirm: Bool = false
+    @State private var showRenderedPreview: Bool = false
+    @State private var pendingDeleteBank: CourseBank? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+    private var palette: SurfacePalette { SurfacePalette.forMode(store.themeMode, systemScheme: colorScheme) }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                // 科目与题库管理
+                GroupBox("全科题库管理（共 \(store.banks.count) 个科目）") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(store.banks) { bank in
+                            HStack(spacing: 12) {
+                                Image(systemName: bank.icon)
+                                    .foregroundStyle(bank.id == store.activeBankId ? Color.accentColor : Color.secondary)
+                                    .frame(width: 22)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(bank.name)
+                                            .font(.callout.weight(.semibold))
+                                        if bank.id == store.activeBankId {
+                                            Text("当前")
+                                                .font(.caption2.weight(.bold))
+                                                .foregroundStyle(Color.accentColor)
+                                                .padding(.horizontal, 6).padding(.vertical, 1)
+                                                .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                                        }
+                                        if bank.isBuiltIn {
+                                            Text("内置")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    Text("\(bank.questionCount) 题 · \(bank.domainDescription)")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                if bank.id != store.activeBankId {
+                                    Button("切换") { store.selectBank(bank.id) }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                }
+                                if !bank.isBuiltIn {
+                                    Button(role: .destructive) {
+                                        pendingDeleteBank = bank
+                                    } label: {
+                                        Image(systemName: "trash")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+
+                        Divider()
+
+                        HStack {
+                            Spacer()
+                            Button {
+                                onGoImport()
+                            } label: {
+                                Label("AI 智能导入新科目 / 题库", systemImage: "plus.circle.fill")
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
+                    }
+                    .padding(10)
+                }
+
+                // 外观与刷题偏好
+                GroupBox("外观与刷题偏好") {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack {
+                            Text("背景主题")
+                            Spacer()
+                            Picker("", selection: $store.themeMode) {
+                                ForEach(AppThemeMode.allCases) { m in
+                                    Text(m.title).tag(m)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            .frame(width: 320)
+                        }
+
+                        Toggle("答对后自动切下一题", isOn: $store.autoNext)
+
+                        HStack {
+                            Text("答对后停留时间")
+                            Spacer()
+                            Slider(value: $store.delaySeconds, in: 0.5...5.0, step: 0.5)
+                                .frame(width: 200)
+                                .disabled(!store.autoNext)
+                            Text(String(format: "%.1f 秒", store.delaySeconds))
+                                .monospacedDigit()
+                                .frame(width: 52, alignment: .trailing)
+                        }
+                    }
+                    .padding(10)
+                }
+
+                // AI API 配置
+                GroupBox("AI 模型 API 配置（OpenAI 兼容格式）") {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 8) {
+                            Text("快捷预设：")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                            ForEach(ApiPreset.all) { p in
+                                Button(p.name) {
+                                    store.apiUrl = p.url
+                                    store.apiModel = p.model
+                                    testStatus = "已填入 \(p.name) 预设，请粘贴你的 API Key"
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("接口地址（支持直接填 Base URL 如 .../compatible-mode/v1 或完整 /chat/completions）").font(.caption).foregroundStyle(.secondary)
+                            TextField("https://dashscope.aliyuncs.com/compatible-mode/v1", text: $store.apiUrl)
+                                .textFieldStyle(.roundedBorder)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("API Key").font(.caption).foregroundStyle(.secondary)
+                            SecureField("sk-...", text: $store.apiKey)
+                                .textFieldStyle(.roundedBorder)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("模型名称").font(.caption).foregroundStyle(.secondary)
+                            TextField("deepseek-chat", text: $store.apiModel)
+                                .textFieldStyle(.roundedBorder)
+                        }
+
+                        Toggle("AI 主动伴学（答错即时点拨 + 每错 3 题 / 进诊断页自动分析）", isOn: $store.aiProactiveEnabled)
+                            .toggleStyle(.switch)
+
+                        HStack(spacing: 12) {
+                            Button {
+                                runTest()
+                            } label: {
+                                if isTesting { ProgressView().controlSize(.small) }
+                                else { Label("测试连通性", systemImage: "bolt.horizontal.fill") }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(isTesting)
+
+                            if !testStatus.isEmpty {
+                                Text(testStatus)
+                                    .font(.callout)
+                                    .foregroundStyle(testStatus.hasPrefix("✅") ? Color.green : Color.secondary)
+                            }
+                        }
+                    }
+                    .padding(10)
+                }
+
+                // 固定结构 · 变量化 Skill 模板
+                GroupBox("全科 AI 诊断 Skill 主模板（固定输出结构 · 自动填充科目变量）") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("可用变量（切换或导入不同科目时自动替换，5 大仪表盘协议标签保持不变）：")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 6)], alignment: .leading, spacing: 6) {
+                            ForEach(PromptTemplateEngine.availableVariables, id: \.token) { v in
+                                HStack(spacing: 4) {
+                                    Text(v.token)
+                                        .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                    Text(v.desc)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.08)))
+                            }
+                        }
+
+                        TextEditor(text: $store.systemPrompt)
+                            .font(.system(.callout, design: .monospaced))
+                            .frame(height: 190)
+                            .padding(4)
+                            .background(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.cardBorder))
+
+                        DisclosureGroup("预览当前科目《\(store.activeBank.name)》变量填充后的最终系统提示词", isExpanded: $showRenderedPreview) {
+                            Text(store.renderedSystemPrompt)
+                                .font(.system(.caption, design: .monospaced))
+                                .foregroundStyle(palette.textSecondary)
+                                .textSelection(.enabled)
+                                .padding(12)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(palette.canvas.opacity(0.65)))
+                        }
+                        .font(.caption.weight(.medium))
+
+                        HStack {
+                            Spacer()
+                            Button("恢复默认全科 Skill 模板") {
+                                store.systemPrompt = ExamStore.defaultSystemPrompt
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                    .padding(10)
+                }
+
+                // 数据管理
+                HStack {
+                    Spacer()
+                    Button("清空《\(store.activeBank.name)》本机刷题记录", role: .destructive) {
+                        showClearConfirm = true
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .frame(maxWidth: 780)
+            .frame(maxWidth: .infinity)
+            .padding(28)
+        }
+        .background(palette.canvas)
+        .navigationTitle("设置")
+        .alert("确认清空《\(store.activeBank.name)》刷题记录？", isPresented: $showClearConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("确定清空", role: .destructive) { store.clearHistory() }
+        } message: {
+            Text("仅清空当前科目的答题记录与 AI 诊断缓存，不会删除题库本身。")
+        }
+        .alert("确认删除科目《\(pendingDeleteBank?.name ?? "")》？", isPresented: Binding(
+            get: { pendingDeleteBank != nil },
+            set: { if !$0 { pendingDeleteBank = nil } }
+        )) {
+            Button("取消", role: .cancel) { pendingDeleteBank = nil }
+            Button("删除科目", role: .destructive) {
+                if let b = pendingDeleteBank {
+                    store.deleteBank(b.id)
+                }
+                pendingDeleteBank = nil
+            }
+        } message: {
+            Text("删除后该科目的题库与刷题记录将从本机移除，无法恢复。")
+        }
+    }
+
+    private func runTest() {
+        guard !store.apiKey.trimmingCharacters(in: .whitespaces).isEmpty else {
+            testStatus = "请先填写 API Key"
+            return
+        }
+        isTesting = true
+        testStatus = "正在测试连接…"
+        Task {
+            do {
+                let res = try await AiService.send(
+                    urlString: store.apiUrl,
+                    apiKey: store.apiKey,
+                    model: store.apiModel,
+                    systemPrompt: "",
+                    userPrompt: "请仅回复：连接成功",
+                    maxTokens: 32
+                )
+                testStatus = "✅ 连接成功（\(res.prefix(24))）"
+            } catch {
+                testStatus = "❌ \(error.localizedDescription)"
+            }
+            isTesting = false
+        }
+    }
+}

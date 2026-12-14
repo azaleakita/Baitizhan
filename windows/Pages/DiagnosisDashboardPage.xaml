@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="AIExamSlash.Pages.DiagnosisDashboardPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer x:Name="PageRoot" VerticalScrollBarVisibility="Auto">
+        <StackPanel MaxWidth="1060" HorizontalAlignment="Stretch" Padding="28" Spacing="16">
+
+            <!-- 顶部标题与操作栏 -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="4">
+                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <TextBlock x:Name="HeaderTitleText" Text="AI 错题诊断仪表盘" FontSize="22" FontWeight="SemiBold"/>
+                        <Border x:Name="StreamingBadge" Visibility="Collapsed" CornerRadius="12" Padding="10,3" Background="#2460A5FA" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <ProgressRing Width="12" Height="12" IsActive="True"/>
+                                <TextBlock Text="流式分析中" FontSize="11.5" FontWeight="SemiBold" Foreground="#60A5FA"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                    <TextBlock x:Name="HeaderSubText" FontSize="13" Opacity="0.72"/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <Button Content="配置 API" CornerRadius="8" Padding="14,7" Click="GoSettingsBtn_Click"/>
+                    <Button x:Name="RefreshBtn" Style="{StaticResource AccentButtonStyle}" CornerRadius="8" Padding="14,7" Click="RefreshBtn_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <FontIcon Glyph="&#xE945;" FontSize="14"/>
+                            <TextBlock x:Name="RefreshBtnLabel" Text="刷新诊断"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- 顶部 6 宫格 KPI 卡片（14px 栅格严格对齐下方双栏中线） -->
+            <Grid x:Name="KpiGrid" ColumnSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+            </Grid>
+
+            <!-- 错误提示条 -->
+            <Border x:Name="ErrorBanner" Visibility="Collapsed" CornerRadius="12" Padding="14">
+                <TextBlock x:Name="ErrorBannerText" FontSize="13.5" TextWrapping="Wrap"/>
+            </Border>
+
+            <!-- AI 一句话总评横幅 -->
+            <Border x:Name="SummaryBanner" Visibility="Collapsed" CornerRadius="14" Padding="18,14" BorderThickness="1">
+                <StackPanel Orientation="Horizontal" Spacing="12">
+                    <FontIcon Glyph="&#xE945;" FontSize="18" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="SummaryBannerText" FontSize="15.5" FontWeight="Medium" TextWrapping="Wrap" IsTextSelectionEnabled="True" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+
+            <!-- 中间行：左 错因环形饼状图 + 右 章节风险排行（同行等高对齐） -->
+            <Grid ColumnSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <Border x:Name="PieCard" Grid.Column="0" CornerRadius="14" Padding="18" BorderThickness="1" VerticalAlignment="Stretch">
+                    <StackPanel Spacing="14">
+                        <Grid>
+                            <TextBlock Text="错因类型分布" FontSize="16" FontWeight="SemiBold"/>
+                            <TextBlock Text="AI 按真实错题归因" FontSize="12" Opacity="0.65" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+                        <Grid x:Name="PieContentHost" MinHeight="164"/>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="ChapterRiskCard" Grid.Column="1" CornerRadius="14" Padding="18" BorderThickness="1" VerticalAlignment="Stretch">
+                    <StackPanel Spacing="14">
+                        <Grid>
+                            <TextBlock Text="章节风险排行" FontSize="16" FontWeight="SemiBold"/>
+                            <TextBlock Text="本地错题率 × AI 风险定级" FontSize="12" Opacity="0.65" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+                        <StackPanel x:Name="ChapterRiskPanel" Spacing="14"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- 底部行：左 易混概念秒杀卡 + 右 考前冲刺行动清单（同行等高对齐） -->
+            <Grid ColumnSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <Border x:Name="ConfusionCard" Grid.Column="0" CornerRadius="14" Padding="18" BorderThickness="1" VerticalAlignment="Stretch">
+                    <StackPanel Spacing="14">
+                        <Grid>
+                            <TextBlock Text="易混概念秒杀卡" FontSize="16" FontWeight="SemiBold"/>
+                            <TextBlock Text="高频丢分概念对照" FontSize="12" Opacity="0.65" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+                        <StackPanel x:Name="ConfusionPanel" Spacing="10"/>
+                    </StackPanel>
+                </Border>
+
+                <Border x:Name="ActionCard" Grid.Column="1" CornerRadius="14" Padding="18" BorderThickness="1" VerticalAlignment="Stretch">
+                    <StackPanel Spacing="14">
+                        <Grid>
+                            <TextBlock Text="考前冲刺行动清单" FontSize="16" FontWeight="SemiBold"/>
+                            <TextBlock Text="按提分优先级排序" FontSize="12" Opacity="0.65" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+                        <StackPanel x:Name="ActionPanel" Spacing="10"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>
