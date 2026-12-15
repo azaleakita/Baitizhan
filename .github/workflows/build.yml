@@ -31,12 +31,18 @@ jobs:
           path: dist/Baitizhan_TaskSlip_macOS_arm64.zip
 
   build-ipados:
-    runs-on: xcode-27
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
-      - name: Inspect Xcode & iPadOS SDK
+      - name: Select Latest Xcode & Inspect iPadOS SDK
         run: |
+          ls -d /Applications/Xcode*.app
+          LATEST_XCODE=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$LATEST_XCODE" ]; then
+            echo "Selecting latest Xcode: $LATEST_XCODE"
+            sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          fi
           xcodebuild -version
           xcodebuild -showsdks
 
