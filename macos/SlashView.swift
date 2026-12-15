@@ -389,9 +389,15 @@ struct SlashPracticeView: View {
 
                         Spacer()
 
+                        #if os(macOS)
                         Text("触控板双指左右滑 / 鼠标拖拽 / ← → 切题")
                             .font(.caption)
                             .foregroundStyle(palette.textSecondary.opacity(0.75))
+                        #else
+                        Text("左右滑动 / 键盘 ← → 切题")
+                            .font(.caption)
+                            .foregroundStyle(palette.textSecondary.opacity(0.75))
+                        #endif
 
                         Spacer()
 

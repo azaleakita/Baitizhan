@@ -1315,7 +1315,15 @@ struct SurfacePalette {
     let wrongFill: Color
     let wrongBorder: Color
 
-    private static var systemCanvas: Color {
+    private static var darkCanvas: Color {
+        #if os(macOS)
+        Color(nsColor: .windowBackgroundColor)
+        #else
+        Color(red: 0.11, green: 0.11, blue: 0.12)
+        #endif
+    }
+
+    private static var lightCanvas: Color {
         #if os(macOS)
         Color(nsColor: .windowBackgroundColor)
         #else
@@ -1328,7 +1336,7 @@ struct SurfacePalette {
         switch resolved {
         case .system, .dark:
             return SurfacePalette(
-                canvas: systemCanvas,
+                canvas: darkCanvas,
                 cardFill: Color.white.opacity(0.055),
                 cardHover: Color.white.opacity(0.095),
                 cardBorder: Color.white.opacity(0.09),
@@ -1343,7 +1351,7 @@ struct SurfacePalette {
             )
         case .light:
             return SurfacePalette(
-                canvas: systemCanvas,
+                canvas: lightCanvas,
                 cardFill: Color.black.opacity(0.035),
                 cardHover: Color.black.opacity(0.065),
                 cardBorder: Color.black.opacity(0.09),

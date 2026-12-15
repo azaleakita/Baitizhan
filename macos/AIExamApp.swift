@@ -184,6 +184,7 @@ struct RootSplitView: View {
                         .frame(width: 240)
                     }
                 }
+                .background(.bar)
             }
             .navigationSplitViewColumnWidth(min: 225, ideal: 248, max: 295)
         } detail: {
