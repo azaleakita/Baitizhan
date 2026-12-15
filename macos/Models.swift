@@ -1382,3 +1382,108 @@ struct SurfacePalette {
         }
     }
 }
+
+// MARK: - iPadOS 26/27 & macOS 26/27 Liquid Glass Adaptive Helpers
+
+struct AdaptiveGlassGroup<Content: View>: View {
+    let spacing: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    init(spacing: CGFloat = 12, @ViewBuilder content: @escaping () -> Content) {
+        self.spacing = spacing
+        self.content = content
+    }
+
+    var body: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content()
+            }
+        } else {
+            content()
+        }
+        #else
+        content()
+        #endif
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func adaptiveGlassButton(prominent: Bool = false) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            if prominent {
+                self.buttonStyle(.glassProminent)
+            } else {
+                self.buttonStyle(.glass)
+            }
+        } else {
+            if prominent {
+                self.buttonStyle(.borderedProminent)
+            } else {
+                self.buttonStyle(.bordered)
+            }
+        }
+        #else
+        if prominent {
+            self.buttonStyle(.borderedProminent)
+        } else {
+            self.buttonStyle(.bordered)
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    func adaptiveGlassSurface(cornerRadius: CGFloat = 16, interactive: Bool = true) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            self.glassEffect(
+                interactive ? .regular.interactive() : .regular,
+                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            )
+        } else {
+            self.background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(.regularMaterial)
+            )
+        }
+        #else
+        self.background(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .fill(.regularMaterial)
+        )
+        #endif
+    }
+
+    @ViewBuilder
+    func adaptiveGlassCapsule(tint: Color? = nil) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            if let tint {
+                self.glassEffect(.regular.tint(tint), in: Capsule())
+            } else {
+                self.glassEffect(.regular, in: Capsule())
+            }
+        } else {
+            self.background(Capsule(style: .continuous).fill(tint ?? Color.accentColor))
+        }
+        #else
+        self.background(Capsule(style: .continuous).fill(tint ?? Color.accentColor))
+        #endif
+    }
+
+    @ViewBuilder
+    func adaptiveSoftScrollEdge() -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, macOS 26.0, *) {
+            self.scrollEdgeEffectStyle(.soft, for: .all)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+}

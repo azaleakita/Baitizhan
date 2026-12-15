@@ -644,25 +644,29 @@ struct BankImportView: View {
                     }
 
                     HStack(spacing: 12) {
-                        Button {
-                            pickLocalFile()
-                        } label: {
-                            #if os(macOS)
-                            Label("选择本地文件（PDF 含扫描件 / 图片 / DOCX / MD / TXT / JSON）", systemImage: "doc.badge.plus")
-                            #else
-                            Label("从「文件」导入（PDF / 图片 / TXT / JSON）", systemImage: "doc.badge.plus")
-                            #endif
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(isExtractingFile || isRecognizing)
+                        AdaptiveGlassGroup(spacing: 10) {
+                            HStack(spacing: 10) {
+                                Button {
+                                    pickLocalFile()
+                                } label: {
+                                    #if os(macOS)
+                                    Label("选择本地文件（PDF 含扫描件 / 图片 / DOCX / MD / TXT / JSON）", systemImage: "doc.badge.plus")
+                                    #else
+                                    Label("从「文件」导入", systemImage: "doc.badge.plus")
+                                    #endif
+                                }
+                                .adaptiveGlassButton(prominent: false)
+                                .disabled(isExtractingFile || isRecognizing)
 
-                        #if !os(macOS)
-                        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                            Label("从相册识图 OCR", systemImage: "photo.on.rectangle.angled")
+                                #if !os(macOS)
+                                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                                    Label("相册识图 OCR", systemImage: "photo.on.rectangle.angled")
+                                }
+                                .adaptiveGlassButton(prominent: false)
+                                .disabled(isExtractingFile || isRecognizing)
+                                #endif
+                            }
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(isExtractingFile || isRecognizing)
-                        #endif
 
                         if !selectedFileName.isEmpty {
                             HStack(spacing: 6) {
@@ -760,7 +764,7 @@ struct BankImportView: View {
                                 Label("开始 AI 识别并生成学科模板", systemImage: "sparkles")
                             }
                         }
-                        .buttonStyle(.borderedProminent)
+                        .adaptiveGlassButton(prominent: true)
                         .controlSize(.large)
                         .disabled(isExtractingFile || isRecognizing || (rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && prebuiltJsonQuestions == nil))
 
@@ -909,6 +913,7 @@ struct BankImportView: View {
             .frame(maxWidth: .infinity)
             .padding(26)
         }
+        .adaptiveSoftScrollEdge()
         .background(palette.canvas)
         .navigationTitle("导入题库")
         .onAppear {

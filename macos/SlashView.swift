@@ -206,6 +206,12 @@ struct SlashPracticeView: View {
     private let typeFilters = ["全部", "单选题", "多选题", "判断题", "填空题", "简答题"]
 
     @Environment(\.colorScheme) private var colorScheme
+    #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    private var isCompactWidth: Bool { horizontalSizeClass == .compact }
+    #else
+    private var isCompactWidth: Bool { false }
+    #endif
     private var palette: SurfacePalette { SurfacePalette.forMode(store.themeMode, systemScheme: colorScheme) }
 
     private var currentQuestion: Question? {
@@ -255,21 +261,21 @@ struct SlashPracticeView: View {
                         .scaleEffect(combo >= 2 ? 1.04 : 1.0)
                         .animation(.spring(response: 0.28, dampingFraction: 0.6), value: combo)
                     }
-                    .padding(.horizontal, 36)
-                    .padding(.top, 18)
-                    .padding(.bottom, 12)
+                    .padding(.horizontal, isCompactWidth ? 16 : 36)
+                    .padding(.top, isCompactWidth ? 12 : 18)
+                    .padding(.bottom, 10)
 
-                    // 主体刷题区（ZStack + clipped 实现真正的左右平滑滑动切题 + 醒目浮层反馈）
+                    // 主体刷题区（ZStack + clipped 实现真正的左右平滑滑动切题 + Liquid Glass 悬浮底部栏）
                     ZStack {
                         ScrollView {
-                            VStack(alignment: .leading, spacing: 28) {
+                            VStack(alignment: .leading, spacing: isCompactWidth ? 20 : 28) {
                                 // 题干（最高视觉权重，原生支持 LaTeX 数学公式）
                                 MathTextView(
                                     rawText: q.stem,
-                                    fontSize: 26,
+                                    fontSize: isCompactWidth ? 21 : 26,
                                     weight: .semibold,
                                     color: palette.textPrimary,
-                                    lineSpacing: 8,
+                                    lineSpacing: isCompactWidth ? 6 : 8,
                                     selectable: true
                                 )
 
@@ -311,9 +317,11 @@ struct SlashPracticeView: View {
                             }
                             .frame(maxWidth: 840, alignment: .leading)
                             .frame(maxWidth: .infinity)
-                            .padding(.horizontal, 40)
-                            .padding(.vertical, 22)
+                            .padding(.horizontal, isCompactWidth ? 18 : 40)
+                            .padding(.top, isCompactWidth ? 14 : 22)
+                            .padding(.bottom, 28)
                         }
+                        .adaptiveSoftScrollEdge()
                         .id(q.id)
                         .offset(x: swipeController.liveOffset)
                         .transition(.asymmetric(
@@ -342,13 +350,8 @@ struct SlashPracticeView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 22)
                                 .padding(.vertical, 11)
-                                .background(
-                                    Capsule(style: .continuous)
-                                        .fill(feedbackIsRight
-                                              ? LinearGradient(colors: [Color.green, Color(red: 0.08, green: 0.68, blue: 0.42)], startPoint: .leading, endPoint: .trailing)
-                                              : LinearGradient(colors: [Color.red, Color(red: 0.82, green: 0.16, blue: 0.22)], startPoint: .leading, endPoint: .trailing))
-                                )
-                                .shadow(color: (feedbackIsRight ? Color.green : Color.red).opacity(0.40), radius: 14, y: 6)
+                                .adaptiveGlassCapsule(tint: feedbackIsRight ? Color.green : Color.red)
+                                .shadow(color: (feedbackIsRight ? Color.green : Color.red).opacity(0.35), radius: 14, y: 6)
                                 .transition(.move(edge: .top).combined(with: .scale(scale: 0.82)).combined(with: .opacity))
                                 .padding(.top, 10)
                             }
@@ -372,51 +375,55 @@ struct SlashPracticeView: View {
                             }
                     )
 
-                    Divider()
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        // 悬浮液态玻璃底部操作栏（iPadOS 27 / macOS 26+ 原生 Liquid Glass 胶囊按钮组）
+                        AdaptiveGlassGroup(spacing: 14) {
+                            HStack(spacing: 12) {
+                                Button {
+                                    goPrev()
+                                } label: {
+                                    Label("上一题", systemImage: "chevron.left")
+                                        .frame(minWidth: isCompactWidth ? 76 : 92)
+                                }
+                                .adaptiveGlassButton(prominent: false)
+                                .controlSize(.large)
+                                .disabled(currentIndex == 0)
+                                .keyboardShortcut(.leftArrow, modifiers: [])
 
-                    // 底部操作栏：左侧「上一题」，右侧「下一题」（未作答时下一题禁用置灰）
-                    HStack {
-                        Button {
-                            goPrev()
-                        } label: {
-                            Label("上一题", systemImage: "chevron.left")
-                                .frame(minWidth: 88)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                        .disabled(currentIndex == 0)
-                        .keyboardShortcut(.leftArrow, modifiers: [])
+                                Spacer()
 
-                        Spacer()
+                                if !isCompactWidth {
+                                    #if os(macOS)
+                                    Text("触控板双指左右滑 / 鼠标拖拽 / ← → 切题")
+                                        .font(.caption)
+                                        .foregroundStyle(palette.textSecondary.opacity(0.75))
+                                    #else
+                                    Text("左右滑动 / 键盘 ← → 切题")
+                                        .font(.caption)
+                                        .foregroundStyle(palette.textSecondary.opacity(0.75))
+                                    #endif
+                                    Spacer()
+                                }
 
-                        #if os(macOS)
-                        Text("触控板双指左右滑 / 鼠标拖拽 / ← → 切题")
-                            .font(.caption)
-                            .foregroundStyle(palette.textSecondary.opacity(0.75))
-                        #else
-                        Text("左右滑动 / 键盘 ← → 切题")
-                            .font(.caption)
-                            .foregroundStyle(palette.textSecondary.opacity(0.75))
-                        #endif
-
-                        Spacer()
-
-                        Button {
-                            goNext()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text(currentIndex == queue.count - 1 ? "完成结算" : "下一题")
-                                Image(systemName: "chevron.right")
+                                Button {
+                                    goNext()
+                                } label: {
+                                    HStack(spacing: 6) {
+                                        Text(currentIndex == queue.count - 1 ? "完成结算" : "下一题")
+                                        Image(systemName: "chevron.right")
+                                    }
+                                    .frame(minWidth: isCompactWidth ? 84 : 98)
+                                }
+                                .adaptiveGlassButton(prominent: true)
+                                .controlSize(.large)
+                                .disabled(!isCurrentRevealed)
+                                .keyboardShortcut(.rightArrow, modifiers: [])
                             }
-                            .frame(minWidth: 96)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                        .disabled(!isCurrentRevealed)
-                        .keyboardShortcut(.rightArrow, modifiers: [])
+                        .padding(.horizontal, isCompactWidth ? 16 : 36)
+                        .padding(.top, 10)
+                        .padding(.bottom, 14)
                     }
-                    .padding(.horizontal, 36)
-                    .padding(.vertical, 14)
                 }
             } else if store.allQuestions.isEmpty {
                 VStack(spacing: 18) {
@@ -1016,7 +1023,8 @@ struct SlashPracticeView: View {
             }
         }
         .padding(20)
-        .frame(width: 390)
+        .frame(width: isCompactWidth ? nil : 390)
+        .frame(maxWidth: isCompactWidth ? 360 : 390)
     }
 
     // MARK: - Summary Sheet
@@ -1059,7 +1067,7 @@ struct SlashPracticeView: View {
             }
         }
         .padding(28)
-        .frame(minWidth: 420)
+        .frame(minWidth: isCompactWidth ? 300 : 420)
     }
 
     // MARK: - Actions

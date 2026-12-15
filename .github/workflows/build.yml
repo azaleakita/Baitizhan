@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-macos:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
@@ -31,9 +31,14 @@ jobs:
           path: dist/Baitizhan_TaskSlip_macOS_arm64.zip
 
   build-ipados:
-    runs-on: macos-15
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
+
+      - name: Inspect Xcode & iPadOS SDK
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -42,7 +47,7 @@ jobs:
         working-directory: ipados
         run: xcodegen generate
 
-      - name: Build Baitizhan (iPadOS arm64, Unsigned)
+      - name: Build Baitizhan (iPadOS 27 Liquid Glass arm64, Unsigned)
         working-directory: ipados
         run: |
           xcodebuild \

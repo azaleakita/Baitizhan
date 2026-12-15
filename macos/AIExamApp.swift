@@ -77,47 +77,47 @@ struct RootSplitView: View {
                 }
             }
             .listStyle(.sidebar)
+            .adaptiveSoftScrollEdge()
             #if !os(macOS)
             .navigationTitle("百题斩")
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    Divider()
-                    Button {
-                        showBankSwitcher.toggle()
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: store.activeBank.icon)
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Color.accentColor)
-                                .frame(width: 28, height: 28)
-                                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.accentColor.opacity(0.14)))
+                Button {
+                    showBankSwitcher.toggle()
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: store.activeBank.icon)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 30, height: 30)
+                            .background(Circle().fill(Color.accentColor.opacity(0.16)))
 
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(store.banks.isEmpty ? "请导入题库" : store.activeBank.name)
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Text(store.banks.isEmpty ? "点击导入第一个科目" : "共 \(store.allQuestions.count) 题 · 切换题库")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.up.chevron.down")
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(store.banks.isEmpty ? "请导入题库" : store.activeBank.name)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text(store.banks.isEmpty ? "点击导入第一个科目" : "共 \(store.allQuestions.count) 题 · 切换题库")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity)
-                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.primary.opacity(0.05)))
-                        .contentShape(Rectangle())
+                        Spacer()
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .popover(isPresented: $showBankSwitcher, arrowEdge: .top) {
+                    .frame(maxWidth: .infinity)
+                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .adaptiveGlassSurface(cornerRadius: 16, interactive: true)
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
+                .padding(.bottom, 10)
+                .popover(isPresented: $showBankSwitcher, arrowEdge: .top) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("切换科目题库")
                                 .font(.caption.weight(.semibold))
@@ -183,8 +183,6 @@ struct RootSplitView: View {
                         .padding(10)
                         .frame(width: 240)
                     }
-                }
-                .background(.bar)
             }
             .navigationSplitViewColumnWidth(min: 225, ideal: 248, max: 295)
         } detail: {

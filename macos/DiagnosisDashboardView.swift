@@ -261,6 +261,12 @@ private struct BentoKpiCard: View {
 struct AiDiagnosisView: View {
     @EnvironmentObject var store: ExamStore
     @Environment(\.colorScheme) private var colorScheme
+    #if !os(macOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    private var isCompactWidth: Bool { horizontalSizeClass == .compact }
+    #else
+    private var isCompactWidth: Bool { false }
+    #endif
     let onGoSettings: () -> Void
 
     private var palette: SurfacePalette { SurfacePalette.forMode(store.themeMode, systemScheme: colorScheme) }
@@ -318,15 +324,19 @@ struct AiDiagnosisView: View {
                             .foregroundStyle(palette.textSecondary)
                     }
                     Spacer()
-                    Button("配置 API") { onGoSettings() }
-                        .buttonStyle(.bordered)
-                    Button {
-                        runDiagnosis()
-                    } label: {
-                        Label(store.isAutoDiagnosing ? "分析中..." : "刷新诊断", systemImage: "wand.and.stars")
+                    AdaptiveGlassGroup(spacing: 10) {
+                        HStack(spacing: 10) {
+                            Button("配置 API") { onGoSettings() }
+                                .adaptiveGlassButton(prominent: false)
+                            Button {
+                                runDiagnosis()
+                            } label: {
+                                Label(store.isAutoDiagnosing ? "分析中..." : "刷新诊断", systemImage: "wand.and.stars")
+                            }
+                            .adaptiveGlassButton(prominent: true)
+                            .disabled(store.isAutoDiagnosing)
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(store.isAutoDiagnosing)
                 }
 
                 // 顶部 KPI 卡片（macOS 固定 6 列，iPad 自适应横竖屏 3–6 列）
@@ -539,8 +549,9 @@ struct AiDiagnosisView: View {
             }
             .frame(maxWidth: 1040)
             .frame(maxWidth: .infinity)
-            .padding(26)
+            .padding(isCompactWidth ? 16 : 26)
         }
+        .adaptiveSoftScrollEdge()
         .background(palette.canvas)
         .navigationTitle("AI 诊断")
         .onAppear {
