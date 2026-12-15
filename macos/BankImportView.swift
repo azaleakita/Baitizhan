@@ -1,5 +1,10 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+import PhotosUI
+#endif
 import PDFKit
 import Vision
 import UniformTypeIdentifiers
@@ -103,6 +108,11 @@ private enum BankRecognitionEngine {
         try recognizeText(using: VNImageRequestHandler(cgImage: cgImage, options: [:]))
     }
 
+    /// 直接从图片数据识别（供 iPadOS 相册 PhotosPicker OCR 使用，自动保留 EXIF 方向）
+    static func recognizeText(fromImageData data: Data) throws -> String {
+        try recognizeText(using: VNImageRequestHandler(data: data, options: [:]))
+    }
+
     /// 直接从图片 URL 识别（自动保留 iPhone/相机的 EXIF 旋转方向）
     private static func recognizeText(fromImageURL url: URL) throws -> String {
         try recognizeText(using: VNImageRequestHandler(url: url, options: [:]))
@@ -113,7 +123,7 @@ private enum BankRecognitionEngine {
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
         request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
-        if #available(macOS 13.0, *) {
+        if #available(macOS 13.0, iOS 16.0, *) {
             request.automaticallyDetectsLanguage = true
         }
 
@@ -168,6 +178,12 @@ private enum BankRecognitionEngine {
         from url: URL,
         onProgress: @escaping @Sendable (Double, String) -> Void
     ) async throws -> ExtractionResult {
+        let hasSecurityScope = url.startAccessingSecurityScopedResource()
+        defer {
+            if hasSecurityScope {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
         let ext = url.pathExtension.lowercased()
 
         // HTML / DOCX / RTF 使用 NSAttributedString，在主线程安全解析
@@ -560,6 +576,10 @@ struct BankImportView: View {
     @State private var extractProgressFraction: Double = 0
     @State private var extractNotice: String = ""
     @State private var extractTask: Task<Void, Never>? = nil
+    @State private var showFileImporter: Bool = false
+    #if !os(macOS)
+    @State private var selectedPhotoItem: PhotosPickerItem? = nil
+    #endif
 
     @State private var importAsNewBank: Bool = true
     @State private var appendTargetBankId: String = CourseBank.builtInAiIntro.id
@@ -627,10 +647,22 @@ struct BankImportView: View {
                         Button {
                             pickLocalFile()
                         } label: {
+                            #if os(macOS)
                             Label("选择本地文件（PDF 含扫描件 / 图片 / DOCX / MD / TXT / JSON）", systemImage: "doc.badge.plus")
+                            #else
+                            Label("从「文件」导入（PDF / 图片 / TXT / JSON）", systemImage: "doc.badge.plus")
+                            #endif
                         }
                         .buttonStyle(.bordered)
                         .disabled(isExtractingFile || isRecognizing)
+
+                        #if !os(macOS)
+                        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                            Label("从相册识图 OCR", systemImage: "photo.on.rectangle.angled")
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(isExtractingFile || isRecognizing)
+                        #endif
 
                         if !selectedFileName.isEmpty {
                             HStack(spacing: 6) {
@@ -882,71 +914,148 @@ struct BankImportView: View {
         .onAppear {
             appendTargetBankId = store.activeBankId
         }
+        #if !os(macOS)
+        .fileImporter(
+            isPresented: $showFileImporter,
+            allowedContentTypes: Self.supportedImportTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    handlePickedFileURL(url)
+                }
+            case .failure(let err):
+                errorMsg = "选择文件失败：\(err.localizedDescription)"
+            }
+        }
+        .onChange(of: selectedPhotoItem) { _, newItem in
+            guard let item = newItem else { return }
+            selectedPhotoItem = nil
+            handlePickedPhotoItem(item)
+        }
+        #endif
     }
 
-    private func pickLocalFile() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "导入文档"
-        panel.allowedContentTypes = [
+    private static var supportedImportTypes: [UTType] {
+        [
             .plainText, .pdf, .json, .html, .rtf, .commaSeparatedText,
             .png, .jpeg, .heic, .tiff,
             UTType(filenameExtension: "md") ?? .plainText,
             UTType(filenameExtension: "docx") ?? .data,
             UTType(filenameExtension: "mhtml") ?? .html
         ]
+    }
+
+    private func pickLocalFile() {
+        #if os(macOS)
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "导入文档"
+        panel.allowedContentTypes = Self.supportedImportTypes
 
         if panel.runModal() == .OK, let url = panel.url {
-            extractTask?.cancel()
-            errorMsg = ""
-            extractNotice = ""
-            selectedFileName = url.lastPathComponent
-            isExtractingFile = true
-            extractProgressFraction = 0.05
-            extractProgressText = "正在读取 \(url.lastPathComponent)..."
+            handlePickedFileURL(url)
+        }
+        #else
+        showFileImporter = true
+        #endif
+    }
 
-            extractTask = Task {
-                do {
-                    let extracted = try await BankRecognitionEngine.extractText(from: url) { fraction, status in
-                        Task { @MainActor in
-                            extractProgressFraction = fraction
-                            extractProgressText = status
+    private func handlePickedFileURL(_ url: URL) {
+        extractTask?.cancel()
+        errorMsg = ""
+        extractNotice = ""
+        selectedFileName = url.lastPathComponent
+        isExtractingFile = true
+        extractProgressFraction = 0.05
+        extractProgressText = "正在读取 \(url.lastPathComponent)..."
+
+        extractTask = Task {
+            do {
+                let extracted = try await BankRecognitionEngine.extractText(from: url) { fraction, status in
+                    Task { @MainActor in
+                        extractProgressFraction = fraction
+                        extractProgressText = status
+                    }
+                }
+                await MainActor.run {
+                    isExtractingFile = false
+                    extractProgressFraction = 1.0
+                    rawText = extracted.text
+                    prebuiltJsonQuestions = extracted.prebuiltQuestions
+                    if extracted.ocrPageCount > 0 {
+                        if extracted.totalPdfPages > 1 {
+                            extractNotice = "本地 Vision OCR 已识别 \(extracted.ocrPageCount)/\(extracted.totalPdfPages) 页"
+                        } else {
+                            extractNotice = "本地 Vision OCR 识别成功"
                         }
+                    } else if extracted.totalPdfPages > 0 {
+                        extractNotice = "PDF 文本层提取（\(extracted.totalPdfPages) 页）"
                     }
-                    await MainActor.run {
-                        isExtractingFile = false
-                        extractProgressFraction = 1.0
-                        rawText = extracted.text
-                        prebuiltJsonQuestions = extracted.prebuiltQuestions
-                        if extracted.ocrPageCount > 0 {
-                            if extracted.totalPdfPages > 1 {
-                                extractNotice = "本地 Vision OCR 已识别 \(extracted.ocrPageCount)/\(extracted.totalPdfPages) 页"
-                            } else {
-                                extractNotice = "本地 Vision OCR 识别成功"
-                            }
-                        } else if extracted.totalPdfPages > 0 {
-                            extractNotice = "PDF 文本层提取（\(extracted.totalPdfPages) 页）"
-                        }
-                        if hintSubjectName.isEmpty {
-                            hintSubjectName = url.deletingPathExtension().lastPathComponent
-                        }
+                    if hintSubjectName.isEmpty {
+                        hintSubjectName = url.deletingPathExtension().lastPathComponent
                     }
-                } catch is CancellationError {
-                    await MainActor.run {
-                        isExtractingFile = false
-                        extractProgressText = ""
-                    }
-                } catch {
-                    await MainActor.run {
-                        isExtractingFile = false
-                        errorMsg = "读取文件失败：\(error.localizedDescription)"
-                    }
+                }
+            } catch is CancellationError {
+                await MainActor.run {
+                    isExtractingFile = false
+                    extractProgressText = ""
+                }
+            } catch {
+                await MainActor.run {
+                    isExtractingFile = false
+                    errorMsg = "读取文件失败：\(error.localizedDescription)"
                 }
             }
         }
     }
+
+    #if !os(macOS)
+    private func handlePickedPhotoItem(_ item: PhotosPickerItem) {
+        extractTask?.cancel()
+        errorMsg = ""
+        extractNotice = ""
+        selectedFileName = "相册图片"
+        isExtractingFile = true
+        extractProgressFraction = 0.15
+        extractProgressText = "正在读取相册图片并进行本地 Vision OCR 识别..."
+
+        extractTask = Task {
+            do {
+                guard let data = try await item.loadTransferable(type: Data.self) else {
+                    throw NSError(domain: "BankImport", code: -7, userInfo: [NSLocalizedDescriptionKey: "无法读取所选图片数据"])
+                }
+                try Task.checkCancellation()
+                let ocrText = try await Task.detached(priority: .userInitiated) {
+                    try BankRecognitionEngine.recognizeText(fromImageData: data).trimmingCharacters(in: .whitespacesAndNewlines)
+                }.value
+                guard !ocrText.isEmpty else {
+                    throw NSError(domain: "BankImport", code: -6, userInfo: [NSLocalizedDescriptionKey: "图片中未识别到可读文字"])
+                }
+                await MainActor.run {
+                    isExtractingFile = false
+                    extractProgressFraction = 1.0
+                    rawText = ocrText
+                    prebuiltJsonQuestions = nil
+                    extractNotice = "相册本地 Vision OCR 识别成功"
+                }
+            } catch is CancellationError {
+                await MainActor.run {
+                    isExtractingFile = false
+                    extractProgressText = ""
+                }
+            } catch {
+                await MainActor.run {
+                    isExtractingFile = false
+                    errorMsg = "相册识图失败：\(error.localizedDescription)"
+                }
+            }
+        }
+    }
+    #endif
 
     private func startAiRecognition() {
         errorMsg = ""

@@ -4,6 +4,7 @@
   <p><strong>极简克制、纯原生跨端、AI 驱动的全科刷题与错题诊断学习套件</strong></p>
   <p>
     <img src="https://img.shields.io/badge/macOS-SwiftUI%20%2B%20HIG-007AFF?style=flat-square&logo=apple" alt="macOS SwiftUI" />
+    <img src="https://img.shields.io/badge/iPadOS-17%2B%20Native%20IPA-5856D6?style=flat-square&logo=ipad" alt="iPadOS SwiftUI" />
     <img src="https://img.shields.io/badge/Windows-WinUI%203%20%2B%20Fluent-0078D4?style=flat-square&logo=windows11" alt="Windows WinUI 3" />
     <img src="https://img.shields.io/badge/OCR-Apple%20Vision%20Offline-34C759?style=flat-square" alt="Apple Vision OCR" />
     <img src="https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square" alt="MIT License" />
@@ -14,7 +15,7 @@
 
 ## 项目简介
 
-**百题斩（Baitizhan）** 是一款专为高校复习与全科备考打造的**零 WebView、纯原生**智能刷题应用，同时提供 **macOS 原生 SwiftUI（Apple HIG）** 与 **Windows 原生 WinUI 3（Fluent Design / Mica）** 双端源码，并配套菜单栏悬浮专注任务条 **TaskSlip** 与 **AI Agent 本地联动协议**。
+**百题斩（Baitizhan）** 是一款专为高校复习与全科备考打造的**零 WebView、纯原生**智能刷题应用，现已原生覆盖 **macOS（SwiftUI + Apple HIG）**、**iPadOS 17+（SwiftUI 触控/相册 OCR + 触觉反馈）** 与 **Windows（WinUI 3 + Fluent Design / Mica）** 三端，并配套菜单栏悬浮专注任务条 **TaskSlip** 与 **AI Agent 本地联动协议**。
 
 你只需导入任意学科的试卷、PDF、Word、图片截图或复习笔记，内置 AI 即可自动提取结构化题库、生成该学科专属的系统提示词变量，并在刷题过程中提供**实时错题点拨、多轮追问、原生 LaTeX 公式渲染**以及**流式可视化 Bento 错题诊断仪表盘**。
 
@@ -74,12 +75,13 @@
 
 ```text
 .
-├── macos/                  # macOS 原生 SwiftUI v4.3 完整源码（含 Vision OCR、MathTextView、LocalControlServer）
+├── macos/                  # macOS / iPadOS 共享纯原生 SwiftUI v4.3 源码（含 Vision OCR、MathTextView、LocalControlServer）
+├── ipados/                 # iPadOS 17+ XcodeGen 工程配置、Info.plist 与 1024px 全出血 AppIcon 资源
 ├── windows/                # Windows 原生 WinUI 3（.NET 8 + Windows App SDK 1.6）完整源码与一键构建脚本
 ├── taskslip/               # TaskSlip v2.4 菜单栏悬浮专注任务条源码（含 CLI 与 stdio MCP Server）
 ├── agent_kit/              # baitizhan CLI、Antigravity Skills 与工作区记忆模板
 ├── docs/                   # 架构设计与联动协议文档
-├── .github/workflows/      # GitHub Actions 双平台自动构建流水线（macOS arm64 + Windows x64）
+├── .github/workflows/      # GitHub Actions 三平台自动构建流水线（macOS arm64 + iPadOS arm64 IPA + Windows x64）
 ├── CHANGELOG.md            # 版本演进记录
 ├── install.sh              # macOS 一键安装与验签脚本
 └── LICENSE                 # MIT 开源协议
@@ -97,6 +99,15 @@ bash macos/build_mac_swiftui.sh
 
 # 编译配套 TaskSlip v2.4（生成 taskslip/TaskSlip.app）
 bash taskslip/build.sh
+```
+
+### iPadOS（iPadOS 17.0+, Apple Silicon / arm64）
+可直接在 [Releases](https://github.com/azaleakita/Baitizhan/releases) 下载云端构建好的未签名 `Baitizhan_iPadOS_arm64.ipa`，通过 **AltStore / SideStore / Sideloadly / TrollStore** 直接安装到 iPad（兼容 iPhone）；或在装有完整 Xcode 的 Mac 上本地生成工程编译真机：
+```bash
+cd ipados
+brew install xcodegen
+xcodegen generate
+open Baitizhan.xcodeproj
 ```
 
 ### Windows（Windows 10/11, .NET 8 SDK）

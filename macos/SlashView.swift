@@ -1,5 +1,29 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
+
+private enum PlatformHaptic {
+    static func triggerAnswer(isRight: Bool) {
+        #if os(macOS)
+        NSHapticFeedbackManager.defaultPerformer.perform(isRight ? .levelChange : .generic, performanceTime: .now)
+        #else
+        let gen = UINotificationFeedbackGenerator()
+        gen.notificationOccurred(isRight ? .success : .error)
+        #endif
+    }
+
+    static func triggerLight() {
+        #if os(macOS)
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+        #else
+        let gen = UIImpactFeedbackGenerator(style: .light)
+        gen.impactOccurred()
+        #endif
+    }
+}
 
 private struct ShakeEffect: GeometryEffect {
     var amount: CGFloat = 10
@@ -60,6 +84,7 @@ private struct FeedbackBurstView: View {
 @MainActor
 private final class TrackpadSwipeController: ObservableObject {
     @Published var liveOffset: CGFloat = 0
+    #if os(macOS)
     private var monitor: Any?
     private var accX: CGFloat = 0
     private var accY: CGFloat = 0
@@ -70,9 +95,7 @@ private final class TrackpadSwipeController: ObservableObject {
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
             guard let self else { return event }
             guard !isBlocked(), event.window?.isKeyWindow == true else { return event }
-            // 忽略左侧边栏区域上的滑动
             if event.locationInWindow.x < 240 { return event }
-            // 忽略惯性阶段，防止一次滑动连切多题
             if !event.momentumPhase.isEmpty { return event }
 
             if event.phase == .began || event.phase == .mayBegin {
@@ -93,7 +116,7 @@ private final class TrackpadSwipeController: ObservableObject {
 
                     if abs(self.accX) >= 52 {
                         self.triggered = true
-                        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                        PlatformHaptic.triggerLight()
                         let goForward = self.accX < 0
                         self.liveOffset = 0
                         if goForward {
@@ -131,6 +154,10 @@ private final class TrackpadSwipeController: ObservableObject {
             NSEvent.removeMonitor(monitor)
         }
     }
+    #else
+    func start(isBlocked: @escaping () -> Bool, onNext: @escaping () -> Void, onPrev: @escaping () -> Void) {}
+    func stop() {}
+    #endif
 }
 
 struct SlashPracticeView: View {
@@ -1058,8 +1085,8 @@ struct SlashPracticeView: View {
         autoNextTask?.cancel()
         feedbackTask?.cancel()
 
-        // 原生触控板触觉反馈
-        NSHapticFeedbackManager.defaultPerformer.perform(isRight ? .levelChange : .generic, performanceTime: .now)
+        // 原生触觉反馈
+        PlatformHaptic.triggerAnswer(isRight: isRight)
 
         withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
             sessionChosen[q.id] = chosen
@@ -1155,7 +1182,7 @@ struct SlashPracticeView: View {
         followUpInput = ""
         followUpSending = false
 
-        NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now)
+        PlatformHaptic.triggerAnswer(isRight: true)
         skipNextCountRebuild = true
         store.markMastered(q.id)
 

@@ -36,7 +36,11 @@ struct BankSearchView: View {
                 .frame(maxWidth: 260)
 
                 Toggle("仅看错题/重点", isOn: $onlyWrong)
+                    #if os(macOS)
                     .toggleStyle(.checkbox)
+                    #else
+                    .toggleStyle(.switch)
+                    #endif
 
                 Spacer()
 

@@ -1,5 +1,10 @@
 import SwiftUI
 import Foundation
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 // MARK: - Core Question & Subject Models
 
@@ -1310,12 +1315,20 @@ struct SurfacePalette {
     let wrongFill: Color
     let wrongBorder: Color
 
+    private static var systemCanvas: Color {
+        #if os(macOS)
+        Color(nsColor: .windowBackgroundColor)
+        #else
+        Color(uiColor: .systemBackground)
+        #endif
+    }
+
     static func forMode(_ mode: AppThemeMode, systemScheme: ColorScheme = .dark) -> SurfacePalette {
         let resolved: AppThemeMode = (mode == .system) ? (systemScheme == .dark ? .dark : .light) : mode
         switch resolved {
         case .system, .dark:
             return SurfacePalette(
-                canvas: Color(nsColor: .windowBackgroundColor),
+                canvas: systemCanvas,
                 cardFill: Color.white.opacity(0.055),
                 cardHover: Color.white.opacity(0.095),
                 cardBorder: Color.white.opacity(0.09),
@@ -1330,7 +1343,7 @@ struct SurfacePalette {
             )
         case .light:
             return SurfacePalette(
-                canvas: Color(nsColor: .windowBackgroundColor),
+                canvas: systemCanvas,
                 cardFill: Color.black.opacity(0.035),
                 cardHover: Color.black.opacity(0.065),
                 cardBorder: Color.black.opacity(0.09),

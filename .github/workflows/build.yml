@@ -1,4 +1,4 @@
-name: Build macOS & Windows Releases
+name: Build macOS, iPadOS & Windows Releases
 
 on:
   workflow_dispatch:
@@ -29,6 +29,46 @@ jobs:
         with:
           name: Baitizhan-macOS-arm64
           path: dist/Baitizhan_TaskSlip_macOS_arm64.zip
+
+  build-ipados:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate iPadOS Xcode Project
+        working-directory: ipados
+        run: xcodegen generate
+
+      - name: Build Baitizhan (iPadOS arm64, Unsigned)
+        working-directory: ipados
+        run: |
+          xcodebuild \
+            -project Baitizhan.xcodeproj \
+            -scheme Baitizhan \
+            -sdk iphoneos \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CONFIGURATION_BUILD_DIR="$PWD/build" \
+            build
+
+      - name: Package Unsigned iPadOS IPA
+        run: |
+          mkdir -p dist ipados/Payload
+          cp -R ipados/build/Baitizhan.app ipados/Payload/
+          (cd ipados && zip -qry ../dist/Baitizhan_iPadOS_arm64.ipa Payload)
+          ls -lh dist/Baitizhan_iPadOS_arm64.ipa
+
+      - name: Upload iPadOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Baitizhan-iPadOS-arm64
+          path: dist/Baitizhan_iPadOS_arm64.ipa
 
   build-windows:
     runs-on: windows-latest

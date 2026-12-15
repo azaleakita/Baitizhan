@@ -329,8 +329,13 @@ struct AiDiagnosisView: View {
                     .disabled(store.isAutoDiagnosing)
                 }
 
-                // 顶部 6 宫格 KPI 卡片（图二风格，统一 14pt 栅格间距与下方双栏中线严格对齐）
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 6), spacing: 14) {
+                // 顶部 KPI 卡片（macOS 固定 6 列，iPad 自适应横竖屏 3–6 列）
+                #if os(macOS)
+                let kpiColumns = Array(repeating: GridItem(.flexible(), spacing: 14), count: 6)
+                #else
+                let kpiColumns = [GridItem(.adaptive(minimum: 140), spacing: 14)]
+                #endif
+                LazyVGrid(columns: kpiColumns, spacing: 14) {
                     BentoKpiCard(title: "错题 / 重点", value: "\(store.wrongQuestions.count)", icon: "exclamationmark.triangle", accent: .orange, palette: palette)
                     BentoKpiCard(title: "题库掌握率", value: masteryRate, icon: "checkmark.seal", accent: .green, palette: palette)
                     BentoKpiCard(title: "最高危章节", value: highestRiskChapter, icon: "flame", accent: .red, palette: palette)

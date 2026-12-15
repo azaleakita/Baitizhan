@@ -1,5 +1,9 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 
 @main
 struct AIExamMacApp: App {
@@ -9,14 +13,20 @@ struct AIExamMacApp: App {
         WindowGroup {
             RootSplitView()
                 .environmentObject(store)
+                #if os(macOS)
                 .frame(minWidth: 960, minHeight: 650)
+                #endif
                 .preferredColorScheme(store.themeMode.preferredScheme)
+                #if os(macOS)
                 .onAppear {
                     LocalControlServer.shared.start(store: store)
                 }
+                #endif
         }
+        #if os(macOS)
         .windowToolbarStyle(.unified)
         .defaultSize(width: 1160, height: 780)
+        #endif
     }
 }
 
@@ -67,6 +77,10 @@ struct RootSplitView: View {
                 }
             }
             .listStyle(.sidebar)
+            #if !os(macOS)
+            .navigationTitle("百题斩")
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     Divider()
@@ -174,6 +188,9 @@ struct RootSplitView: View {
             .navigationSplitViewColumnWidth(min: 225, ideal: 248, max: 295)
         } detail: {
             detailContent
+                #if !os(macOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
         }
         .onChange(of: selection) { _, newVal in
             if let v = newVal {
