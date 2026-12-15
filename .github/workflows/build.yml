@@ -1,30 +1,17 @@
-name: Build Apple (macOS & iPadOS) & Windows Releases
+name: Build macOS, iPadOS & Windows Releases
 
 on:
   workflow_dispatch:
-    inputs:
-      platforms:
-        description: 'Platforms to build (all / apple / ipados / macos / windows)'
-        required: false
-        default: 'all'
-        type: choice
-        options:
-          - all
-          - apple
-          - ipados
-          - macos
-          - windows
   push:
     branches: [ main ]
 
 jobs:
   build-apple:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'apple' || inputs.platforms == 'ipados' || inputs.platforms == 'macos' }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
-      - name: Select Latest Xcode & Inspect SDKs
+      - name: Select Latest Xcode & Inspect Apple SDKs
         run: |
           ls -d /Applications/Xcode*.app
           LATEST_XCODE=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1 || true)
@@ -36,14 +23,15 @@ jobs:
           xcodebuild -showsdks
 
       - name: Install XcodeGen
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos' }}
         run: brew install xcodegen
 
+      - name: Generate iPadOS Xcode Project
+        working-directory: ipados
+        run: xcodegen generate
+
       - name: Build Baitizhan (iPadOS Liquid Glass arm64, Unsigned)
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos' }}
         working-directory: ipados
         run: |
-          xcodegen generate
           xcodebuild \
             -project Baitizhan.xcodeproj \
             -scheme Baitizhan \
@@ -56,8 +44,7 @@ jobs:
             CONFIGURATION_BUILD_DIR="$PWD/build" \
             build
 
-      - name: Package & Upload iPadOS IPA
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos' }}
+      - name: Package Unsigned iPadOS IPA
         run: |
           mkdir -p dist ipados/Payload
           cp -R ipados/build/Baitizhan.app ipados/Payload/
@@ -65,31 +52,31 @@ jobs:
           ls -lh dist/Baitizhan_iPadOS_arm64.ipa
 
       - name: Upload iPadOS Artifact
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms != 'macos' }}
         uses: actions/upload-artifact@v4
         with:
           name: Baitizhan-iPadOS-arm64
           path: dist/Baitizhan_iPadOS_arm64.ipa
 
-      - name: Build Baitizhan & TaskSlip (macOS SwiftUI)
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms != 'ipados' }}
+      - name: Build Baitizhan (macOS SwiftUI Liquid Glass)
+        run: bash macos/build_mac_swiftui.sh
+
+      - name: Build TaskSlip (macOS SwiftUI)
+        run: bash taskslip/build.sh
+
+      - name: Package macOS Release ZIP
         run: |
-          bash macos/build_mac_swiftui.sh
-          bash taskslip/build.sh
           mkdir -p dist/macos
           cp -R "百题斩.app" dist/macos/
           cp -R "taskslip/TaskSlip.app" dist/macos/
           ditto -c -k --sequesterRsrc --keepParent dist/macos dist/Baitizhan_TaskSlip_macOS_arm64.zip
 
       - name: Upload macOS Artifact
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms != 'ipados' }}
         uses: actions/upload-artifact@v4
         with:
           name: Baitizhan-macOS-arm64
           path: dist/Baitizhan_TaskSlip_macOS_arm64.zip
 
   build-windows:
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.platforms == 'all' || inputs.platforms == 'windows' }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
