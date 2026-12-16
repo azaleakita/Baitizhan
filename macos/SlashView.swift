@@ -199,10 +199,19 @@ struct SlashPracticeView: View {
     @State private var aiCoachLoading: Bool = false
     @State private var aiCoachTask: Task<Void, Never>? = nil
     @State private var followUpInput: String = ""
+    private enum InputFocusField: Hashable {
+        case shortAnswer
+        case fillBlank
+        case followUp
+    }
+
     @State private var followUpSending: Bool = false
     @State private var followUpTask: Task<Void, Never>? = nil
     @State private var skipNextCountRebuild: Bool = false
-    @FocusState private var isShortAnswerFocused: Bool
+    @FocusState private var focusedInput: InputFocusField?
+
+    private var isShortAnswerFocused: Bool { focusedInput == .shortAnswer }
+    private var isTypingInInput: Bool { focusedInput != nil }
 
     private let typeFilters = ["全部", "单选题", "多选题", "判断题", "填空题", "简答题"]
 
@@ -403,7 +412,7 @@ struct SlashPracticeView: View {
                                 .adaptiveGlassButton(prominent: false)
                                 .controlSize(.large)
                                 .disabled(currentIndex == 0)
-                                .keyboardShortcut(.leftArrow, modifiers: [])
+                                .keyboardShortcut(isTypingInInput ? nil : KeyboardShortcut(.leftArrow, modifiers: []))
 
                                 Spacer()
 
@@ -432,7 +441,7 @@ struct SlashPracticeView: View {
                                 .adaptiveGlassButton(prominent: true)
                                 .controlSize(.large)
                                 .disabled(!isCurrentRevealed)
-                                .keyboardShortcut(.rightArrow, modifiers: [])
+                                .keyboardShortcut(isTypingInInput ? nil : KeyboardShortcut(.rightArrow, modifiers: []))
                             }
                         }
                         .padding(.horizontal, isCompactWidth ? 16 : 36)
@@ -683,7 +692,7 @@ struct SlashPracticeView: View {
                         .font(.system(size: 16.5))
                         .foregroundStyle(palette.textPrimary)
                         .scrollContentBackground(.hidden)
-                        .focused($isShortAnswerFocused)
+                        .focused($focusedInput, equals: .shortAnswer)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .frame(minHeight: 118, maxHeight: 200)
@@ -710,6 +719,7 @@ struct SlashPracticeView: View {
                     .font(.system(size: 17))
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.large)
+                    .focused($focusedInput, equals: .fillBlank)
                     .onSubmit {
                         withAnimation(.easeOut(duration: 0.2)) {
                             _ = sessionRevealed.insert(q.id)
@@ -902,6 +912,7 @@ struct SlashPracticeView: View {
                         TextField("追问 AI 这道题的相关知识点（回车发送）...", text: $followUpInput)
                             .font(.system(size: 14.5))
                             .textFieldStyle(.roundedBorder)
+                            .focused($focusedInput, equals: .followUp)
                             .onSubmit {
                                 sendFollowUp(question: q, text: followUpInput)
                             }
@@ -1313,7 +1324,7 @@ struct SlashPracticeView: View {
         if currentIndex < queue.count - 1 {
             slideForward = true
             feedbackBannerVisible = false
-            isShortAnswerFocused = false
+            focusedInput = nil
             withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
                 currentIndex += 1
                 freeInputText = ""
@@ -1341,7 +1352,7 @@ struct SlashPracticeView: View {
         guard currentIndex > 0 else { return }
         slideForward = false
         feedbackBannerVisible = false
-        isShortAnswerFocused = false
+        focusedInput = nil
         withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
             currentIndex -= 1
             freeInputText = ""
