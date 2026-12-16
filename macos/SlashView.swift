@@ -239,10 +239,22 @@ struct SlashPracticeView: View {
             if let q = currentQuestion {
                 VStack(spacing: 0) {
                     // 弱化辅助信息行
-                    HStack(spacing: 12) {
-                        Text("\(currentIndex + 1) / \(queue.count)  ·  \(q.chapterLabel)  ·  \(q.type)")
+                    let isConvertedShort = store.allShortAnswerMode && q.isChoiceQuestion
+                    let displayType = isConvertedShort ? "简答题（原\(q.type)）" : q.type
+                    HStack(spacing: 10) {
+                        Text("\(currentIndex + 1) / \(queue.count)  ·  \(q.chapterLabel)  ·  \(displayType)")
                             .font(.subheadline)
                             .foregroundStyle(palette.textSecondary)
+                            .lineLimit(1)
+
+                        if store.allShortAnswerMode {
+                            Text("全简答")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                        }
 
                         Spacer()
 
@@ -279,8 +291,10 @@ struct SlashPracticeView: View {
                                     selectable: true
                                 )
 
-                                // 选项区或填空/简答区
-                                if q.type == "单选题" || q.type == "判断题" {
+                                // 选项区或填空/简答区（开启全简答题模式时，单选/多选自动转为简答题）
+                                if store.allShortAnswerMode && q.isChoiceQuestion {
+                                    freeAnswerArea(question: q, isShortAnswer: true)
+                                } else if q.type == "单选题" || q.type == "判断题" {
                                     VStack(spacing: 14) {
                                         ForEach(q.options) { opt in
                                             optionRow(opt: opt, question: q, isMulti: false)
@@ -299,14 +313,14 @@ struct SlashPracticeView: View {
                                                     guard !picked.isEmpty else { return }
                                                     finalizeAnswer(question: q, isRight: picked == q.answer, chosen: picked)
                                                 }
-                                                .buttonStyle(.borderedProminent)
+                                                .adaptiveGlassButton(prominent: true)
                                                 .disabled((multiPicked[q.id] ?? []).isEmpty)
                                             }
                                             .padding(.top, 4)
                                         }
                                     }
                                 } else {
-                                    freeAnswerArea(question: q)
+                                    freeAnswerArea(question: q, isShortAnswer: q.type == "简答题")
                                 }
 
                                 // 作答后解析区（带明显语义色条）
@@ -660,9 +674,9 @@ struct SlashPracticeView: View {
     // MARK: - Free Answer (Fill-in-the-blank & Short Answer)
 
     @ViewBuilder
-    private func freeAnswerArea(question q: Question) -> some View {
+    private func freeAnswerArea(question q: Question, isShortAnswer: Bool) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            if q.type == "简答题" {
+            if isShortAnswer {
                 ZStack(alignment: .topLeading) {
                     if freeInputText.isEmpty {
                         Text("在此梳理要点（选填，支持回车 / Shift+回车换行）")
@@ -706,23 +720,26 @@ struct SlashPracticeView: View {
                         _ = sessionRevealed.insert(q.id)
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .adaptiveGlassButton(prominent: true)
             } else if sessionResult[q.id] == nil {
-                HStack(spacing: 12) {
-                    Button {
-                        finalizeAnswer(question: q, isRight: true, chosen: "已掌握")
-                    } label: {
-                        Label("已掌握", systemImage: "checkmark")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.green)
+                let typed = freeInputText.trimmingCharacters(in: .whitespacesAndNewlines)
+                AdaptiveGlassGroup(spacing: 12) {
+                    HStack(spacing: 12) {
+                        Button {
+                            finalizeAnswer(question: q, isRight: true, chosen: typed.isEmpty ? "已掌握" : typed)
+                        } label: {
+                            Label("已掌握", systemImage: "checkmark")
+                        }
+                        .adaptiveGlassButton(prominent: true)
+                        .tint(.green)
 
-                    Button {
-                        finalizeAnswer(question: q, isRight: false, chosen: "未记住")
-                    } label: {
-                        Label("未记住（入错题本）", systemImage: "xmark")
+                        Button {
+                            finalizeAnswer(question: q, isRight: false, chosen: typed.isEmpty ? "未记住" : typed)
+                        } label: {
+                            Label("未记住（入错题本）", systemImage: "xmark")
+                        }
+                        .adaptiveGlassButton(prominent: false)
                     }
-                    .buttonStyle(.bordered)
                 }
             }
         }
@@ -767,7 +784,7 @@ struct SlashPracticeView: View {
             }
 
             MathTextView(
-                rawText: "正确答案：\(q.answer)",
+                rawText: "正确答案：\(q.effectiveAnswer(allShortAnswer: store.allShortAnswerMode))",
                 fontSize: 16,
                 weight: .semibold,
                 color: palette.textPrimary,
@@ -982,6 +999,12 @@ struct SlashPracticeView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 10) {
+                Toggle("全简答题模式（选择题转简答）", isOn: $store.allShortAnswerMode)
+                    .toggleStyle(.switch)
+                    .onChange(of: store.allShortAnswerMode) { _, _ in
+                        freeInputText = ""
+                    }
+
                 Toggle("随机乱序出题", isOn: $store.shuffleOrder)
                     .toggleStyle(.switch)
                     .onChange(of: store.shuffleOrder) { _, _ in rebuildQueue() }
@@ -1132,7 +1155,8 @@ struct SlashPracticeView: View {
                     aiCoachTip = ""
                     aiCoachLoading = true
                     aiCoachTask = Task {
-                        let tip = await store.fetchSingleMistakeCoach(question: q, chosen: chosen)
+                        let effectiveQ = store.allShortAnswerMode ? q.asShortAnswerQuestion() : q
+                        let tip = await store.fetchSingleMistakeCoach(question: effectiveQ, chosen: chosen)
                         if !Task.isCancelled {
                             await MainActor.run {
                                 withAnimation(.easeOut(duration: 0.2)) {
@@ -1160,9 +1184,11 @@ struct SlashPracticeView: View {
         }
 
         feedbackIsRight = isRight
+        let displayAns = q.effectiveAnswer(allShortAnswer: store.allShortAnswerMode)
+        let isLongShortAns = q.effectiveType(allShortAnswer: store.allShortAnswerMode) == "简答题" || displayAns.count > 18
         feedbackMessage = isRight
             ? (combo >= 2 ? "答对了 · \(combo) 连斩！" : "答对了 · 斩！")
-            : "答错了 · 正确答案：\(q.answer)"
+            : (isLongShortAns ? "已入错题本 · 请核对下方答案" : "答错了 · 正确答案：\(displayAns)")
         withAnimation(.spring(response: 0.30, dampingFraction: 0.68)) {
             feedbackBannerVisible = true
         }
@@ -1336,7 +1362,8 @@ struct SlashPracticeView: View {
         store.questionChats[q.id] = history
 
         let chosen = sessionChosen[q.id] ?? "未记录"
-        let sysPrompt = PromptTemplateEngine.renderFollowUpSystem(bank: store.activeBank, question: q, chosen: chosen)
+        let effectiveQ = store.allShortAnswerMode ? q.asShortAnswerQuestion() : q
+        let sysPrompt = PromptTemplateEngine.renderFollowUpSystem(bank: store.activeBank, question: effectiveQ, chosen: chosen)
 
         var apiMsgs: [AiService.ChatRequest.Message] = [
             .init(role: "system", content: sysPrompt)

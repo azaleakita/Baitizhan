@@ -28,6 +28,58 @@ struct Question: Codable, Identifiable, Hashable {
     let knowledgePoint: String
     let isKey: Bool
     let tag: String
+
+    /// 是否属于可转换为简答题的选择题（单选 / 多选）
+    var isChoiceQuestion: Bool {
+        (type == "单选题" || type == "多选题") && !options.isEmpty
+    }
+
+    /// 全简答题模式下的标准答案：提取正确选项的实际文本内容（多选用「；」拼接）
+    var shortAnswerText: String {
+        guard isChoiceQuestion else { return answer }
+        let normAns = answer.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if type == "单选题" {
+            if let matched = options.first(where: { $0.key.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == normAns }) {
+                return matched.text
+            }
+        } else if type == "多选题" {
+            let matchedTexts = options.filter { opt in
+                let k = opt.key.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                return !k.isEmpty && normAns.contains(k)
+            }.map(\.text)
+            if !matchedTexts.isEmpty {
+                return matchedTexts.joined(separator: "；")
+            }
+        }
+        return answer
+    }
+
+    func effectiveType(allShortAnswer: Bool) -> String {
+        allShortAnswer && isChoiceQuestion ? "简答题" : type
+    }
+
+    func effectiveAnswer(allShortAnswer: Bool) -> String {
+        allShortAnswer && isChoiceQuestion ? shortAnswerText : answer
+    }
+
+    func asShortAnswerQuestion() -> Question {
+        guard isChoiceQuestion else { return self }
+        return Question(
+            id: id,
+            chapterId: chapterId,
+            chapterLabel: chapterLabel,
+            source: source,
+            num: num,
+            type: "简答题",
+            stem: stem,
+            options: [],
+            answer: shortAnswerText,
+            explanation: explanation,
+            knowledgePoint: knowledgePoint,
+            isKey: isKey,
+            tag: tag
+        )
+    }
 }
 
 struct StudyRecord: Codable {
@@ -258,6 +310,9 @@ final class ExamStore: ObservableObject {
         didSet { UserDefaults.standard.set(delaySeconds, forKey: "mac_delay_sec") }
     }
     @Published var shuffleOrder: Bool = false
+    @Published var allShortAnswerMode: Bool = false {
+        didSet { UserDefaults.standard.set(allShortAnswerMode, forKey: "mac_all_short_answer") }
+    }
 
     // API 与主 Skill 模板（含变量占位符）
     @Published var apiUrl: String = "https://api.deepseek.com/v1/chat/completions" {
@@ -375,6 +430,7 @@ final class ExamStore: ObservableObject {
             themeMode = m
         }
         if ud.object(forKey: "mac_auto_next") != nil { autoNext = ud.bool(forKey: "mac_auto_next") }
+        if ud.object(forKey: "mac_all_short_answer") != nil { allShortAnswerMode = ud.bool(forKey: "mac_all_short_answer") }
         let d = ud.double(forKey: "mac_delay_sec")
         if d >= 0.5 && d <= 5.0 { delaySeconds = d }
         if let u = ud.string(forKey: "mac_api_url"), !u.isEmpty { apiUrl = u }
