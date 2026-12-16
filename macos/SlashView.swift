@@ -526,7 +526,7 @@ struct SlashPracticeView: View {
             }
         }
         .onAppear {
-            rebuildQueue()
+            restoreOrBuildQueue()
             swipeController.start(
                 isBlocked: { showFilterPopover || showSummarySheet },
                 onNext: { goNext() },
@@ -534,15 +534,16 @@ struct SlashPracticeView: View {
             )
         }
         .onDisappear {
+            saveCheckpoint()
             swipeController.stop()
         }
-        .onChange(of: scopeTitle) { _, _ in rebuildQueue() }
-        .onChange(of: store.activeBankId) { _, _ in rebuildQueue() }
+        .onChange(of: scopeTitle) { _, _ in restoreOrBuildQueue() }
+        .onChange(of: store.activeBankId) { _, _ in restoreOrBuildQueue() }
         .onChange(of: baseQuestions.count) { _, _ in
             if skipNextCountRebuild {
                 skipNextCountRebuild = false
             } else {
-                rebuildQueue()
+                restoreOrBuildQueue()
             }
         }
         .onChange(of: store.dataRevision) { _, _ in
@@ -724,6 +725,7 @@ struct SlashPracticeView: View {
                         withAnimation(.easeOut(duration: 0.2)) {
                             _ = sessionRevealed.insert(q.id)
                         }
+                        saveCheckpoint()
                     }
             }
 
@@ -732,6 +734,7 @@ struct SlashPracticeView: View {
                     withAnimation(.easeOut(duration: 0.2)) {
                         _ = sessionRevealed.insert(q.id)
                     }
+                    saveCheckpoint()
                 }
                 .adaptiveGlassButton(prominent: true)
             } else if sessionResult[q.id] == nil {
@@ -1107,7 +1110,73 @@ struct SlashPracticeView: View {
         .frame(minWidth: isCompactWidth ? 300 : 420)
     }
 
-    // MARK: - Actions
+    // MARK: - Actions & Practice Position Memory
+
+    private var scopeKey: String {
+        "\(store.activeBankId)|\(scopeTitle)"
+    }
+
+    private func saveCheckpoint() {
+        guard !queue.isEmpty else { return }
+        let cp = PracticeCheckpoint(
+            queueIds: queue.map(\.id),
+            currentQuestionId: currentQuestion?.id ?? queue[0].id,
+            currentIndex: currentIndex,
+            selectedType: selectedType,
+            sessionResult: sessionResult,
+            sessionChosen: sessionChosen,
+            sessionRevealed: Array(sessionRevealed),
+            combo: combo,
+            maxCombo: maxCombo
+        )
+        store.savePracticeCheckpoint(cp, for: scopeKey)
+    }
+
+    private func restoreOrBuildQueue() {
+        autoNextTask?.cancel()
+        aiCoachTask?.cancel()
+        followUpTask?.cancel()
+        aiCoachTip = ""
+        aiCoachLoading = false
+        followUpInput = ""
+        followUpSending = false
+        focusedInput = nil
+
+        if let cp = store.practiceCheckpoint(for: scopeKey) {
+            selectedType = cp.selectedType
+            let eligible = baseQuestions.filter { q in
+                selectedType == "全部" || q.type == selectedType
+            }
+            let byId = Dictionary(uniqueKeysWithValues: eligible.map { ($0.id, $0) })
+            var restored = cp.queueIds.compactMap { byId[$0] }
+            let seen = Set(restored.map(\.id))
+            let newlyAdded = eligible.filter { !seen.contains($0.id) }
+            restored.append(contentsOf: newlyAdded)
+
+            if !restored.isEmpty {
+                queue = restored
+                if let idx = restored.firstIndex(where: { $0.id == cp.currentQuestionId }) {
+                    currentIndex = idx
+                } else {
+                    currentIndex = min(max(0, cp.currentIndex), restored.count - 1)
+                }
+                sessionResult = cp.sessionResult
+                sessionChosen = cp.sessionChosen
+                sessionRevealed = Set(cp.sessionRevealed)
+                multiPicked = [:]
+                freeInputText = ""
+                combo = cp.combo
+                maxCombo = cp.maxCombo
+                if let curQ = currentQuestion, let cached = store.singleMistakeCache[curQ.id] {
+                    aiCoachTip = cached
+                }
+                return
+            }
+        }
+
+        selectedType = "全部"
+        rebuildQueue()
+    }
 
     private func rebuildQueue(custom: [Question]? = nil) {
         autoNextTask?.cancel()
@@ -1117,6 +1186,7 @@ struct SlashPracticeView: View {
         aiCoachLoading = false
         followUpInput = ""
         followUpSending = false
+        focusedInput = nil
         var list = custom ?? baseQuestions.filter { q in
             selectedType == "全部" || q.type == selectedType
         }
@@ -1130,6 +1200,11 @@ struct SlashPracticeView: View {
         freeInputText = ""
         combo = 0
         maxCombo = 0
+        if queue.isEmpty {
+            store.clearPracticeCheckpoint(for: scopeKey)
+        } else {
+            saveCheckpoint()
+        }
     }
 
     private func finalizeAnswer(question q: Question, isRight: Bool, chosen: String) {
@@ -1224,6 +1299,7 @@ struct SlashPracticeView: View {
                 if !Task.isCancelled { goNext() }
             }
         }
+        saveCheckpoint()
     }
 
     private func slashMasterCurrent(question q: Question) {
@@ -1275,6 +1351,11 @@ struct SlashPracticeView: View {
             }
             freeInputText = ""
         }
+        if queue.isEmpty {
+            store.clearPracticeCheckpoint(for: scopeKey)
+        } else {
+            saveCheckpoint()
+        }
     }
 
     private func restoreFromMastered(question q: Question) {
@@ -1309,6 +1390,11 @@ struct SlashPracticeView: View {
             }
             freeInputText = ""
         }
+        if queue.isEmpty {
+            store.clearPracticeCheckpoint(for: scopeKey)
+        } else {
+            saveCheckpoint()
+        }
     }
 
     private func goNext() {
@@ -1332,6 +1418,7 @@ struct SlashPracticeView: View {
             if let nextQ = currentQuestion, let cached = store.singleMistakeCache[nextQ.id] {
                 aiCoachTip = cached
             }
+            saveCheckpoint()
         } else {
             showSummarySheet = true
             if sessionResult.values.contains(false) && store.aiProactiveEnabled && store.hasValidApiKey {
@@ -1360,6 +1447,7 @@ struct SlashPracticeView: View {
         if let prevQ = currentQuestion, let cached = store.singleMistakeCache[prevQ.id] {
             aiCoachTip = cached
         }
+        saveCheckpoint()
     }
 
     private func sendFollowUp(question q: Question, text: String) {

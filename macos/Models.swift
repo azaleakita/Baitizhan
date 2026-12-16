@@ -88,6 +88,18 @@ struct StudyRecord: Codable {
     var lastWrongChoice: String = ""
 }
 
+struct PracticeCheckpoint: Codable {
+    var queueIds: [Int]
+    var currentQuestionId: Int
+    var currentIndex: Int
+    var selectedType: String
+    var sessionResult: [Int: Bool]
+    var sessionChosen: [Int: String]
+    var sessionRevealed: [Int]
+    var combo: Int
+    var maxCombo: Int
+}
+
 struct ChapterMeta: Identifiable, Hashable {
     let id: String
     let label: String
@@ -309,7 +321,9 @@ final class ExamStore: ObservableObject {
     @Published var delaySeconds: Double = 1.0 {
         didSet { UserDefaults.standard.set(delaySeconds, forKey: "mac_delay_sec") }
     }
-    @Published var shuffleOrder: Bool = false
+    @Published var shuffleOrder: Bool = false {
+        didSet { UserDefaults.standard.set(shuffleOrder, forKey: "mac_shuffle_order") }
+    }
     @Published var allShortAnswerMode: Bool = false {
         didSet { UserDefaults.standard.set(allShortAnswerMode, forKey: "mac_all_short_answer") }
     }
@@ -418,8 +432,41 @@ final class ExamStore: ObservableObject {
         appSupportDir.appendingPathComponent("bank_\(bankId).json")
     }
 
+    private var practiceCheckpoints: [String: PracticeCheckpoint] = [:]
+
+    private var checkpointsURL: URL {
+        appSupportDir.appendingPathComponent("practice_checkpoints.json")
+    }
+
+    func practiceCheckpoint(for scopeKey: String) -> PracticeCheckpoint? {
+        practiceCheckpoints[scopeKey]
+    }
+
+    func savePracticeCheckpoint(_ cp: PracticeCheckpoint, for scopeKey: String) {
+        practiceCheckpoints[scopeKey] = cp
+        if let data = try? JSONEncoder().encode(practiceCheckpoints) {
+            try? data.write(to: checkpointsURL, options: .atomic)
+        }
+    }
+
+    func clearPracticeCheckpoint(for scopeKey: String) {
+        practiceCheckpoints.removeValue(forKey: scopeKey)
+        if let data = try? JSONEncoder().encode(practiceCheckpoints) {
+            try? data.write(to: checkpointsURL, options: .atomic)
+        }
+    }
+
+    private func loadPracticeCheckpoints() {
+        guard let data = try? Data(contentsOf: checkpointsURL),
+              let decoded = try? JSONDecoder().decode([String: PracticeCheckpoint].self, from: data) else {
+            return
+        }
+        practiceCheckpoints = decoded
+    }
+
     init() {
         loadPrefs()
+        loadPracticeCheckpoints()
         loadBanksCatalog()
         selectBank(activeBankId)
     }
@@ -430,6 +477,7 @@ final class ExamStore: ObservableObject {
             themeMode = m
         }
         if ud.object(forKey: "mac_auto_next") != nil { autoNext = ud.bool(forKey: "mac_auto_next") }
+        if ud.object(forKey: "mac_shuffle_order") != nil { shuffleOrder = ud.bool(forKey: "mac_shuffle_order") }
         if ud.object(forKey: "mac_all_short_answer") != nil { allShortAnswerMode = ud.bool(forKey: "mac_all_short_answer") }
         let d = ud.double(forKey: "mac_delay_sec")
         if d >= 0.5 && d <= 5.0 { delaySeconds = d }
