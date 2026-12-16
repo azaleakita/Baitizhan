@@ -202,6 +202,7 @@ struct SlashPracticeView: View {
     @State private var followUpSending: Bool = false
     @State private var followUpTask: Task<Void, Never>? = nil
     @State private var skipNextCountRebuild: Bool = false
+    @FocusState private var isShortAnswerFocused: Bool
 
     private let typeFilters = ["全部", "单选题", "多选题", "判断题", "填空题", "简答题"]
 
@@ -678,21 +679,23 @@ struct SlashPracticeView: View {
         VStack(alignment: .leading, spacing: 14) {
             if isShortAnswer {
                 ZStack(alignment: .topLeading) {
-                    if freeInputText.isEmpty {
-                        Text("在此梳理要点（选填，支持回车 / Shift+回车换行）")
-                            .font(.system(size: 16.5))
-                            .foregroundStyle(palette.textSecondary.opacity(0.65))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 12)
-                            .allowsHitTesting(false)
-                    }
                     TextEditor(text: $freeInputText)
                         .font(.system(size: 16.5))
                         .foregroundStyle(palette.textPrimary)
                         .scrollContentBackground(.hidden)
+                        .focused($isShortAnswerFocused)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 8)
                         .frame(minHeight: 118, maxHeight: 200)
+
+                    if freeInputText.isEmpty && !isShortAnswerFocused {
+                        Text("在此梳理要点（选填，支持回车 / Shift+回车换行）")
+                            .font(.system(size: 16.5))
+                            .foregroundStyle(palette.textSecondary.opacity(0.62))
+                            .padding(.horizontal, 15)
+                            .padding(.vertical, 10)
+                            .allowsHitTesting(false)
+                    }
                 }
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -700,7 +703,7 @@ struct SlashPracticeView: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(palette.cardBorder, lineWidth: 1)
+                        .strokeBorder(isShortAnswerFocused ? Color.accentColor.opacity(0.6) : palette.cardBorder, lineWidth: isShortAnswerFocused ? 1.5 : 1)
                 )
             } else {
                 TextField("在此默写答案（按回车核对）", text: $freeInputText)
@@ -1310,6 +1313,7 @@ struct SlashPracticeView: View {
         if currentIndex < queue.count - 1 {
             slideForward = true
             feedbackBannerVisible = false
+            isShortAnswerFocused = false
             withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
                 currentIndex += 1
                 freeInputText = ""
@@ -1337,6 +1341,7 @@ struct SlashPracticeView: View {
         guard currentIndex > 0 else { return }
         slideForward = false
         feedbackBannerVisible = false
+        isShortAnswerFocused = false
         withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
             currentIndex -= 1
             freeInputText = ""

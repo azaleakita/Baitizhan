@@ -594,6 +594,7 @@ struct BankImportView: View {
     @State private var draftBank: CourseBank? = nil
     @State private var draftQuestions: [Question] = []
     @State private var showPromptPreview: Bool = false
+    @FocusState private var isImportEditorFocused: Bool
 
     @Environment(\.colorScheme) private var colorScheme
     private var palette: SurfacePalette { SurfacePalette.forMode(store.themeMode, systemScheme: colorScheme) }
@@ -735,18 +736,20 @@ struct BankImportView: View {
                     }
 
                     ZStack(alignment: .topLeading) {
-                        if rawText.isEmpty {
-                            Text("可直接粘贴任何学科的题目、试卷、超星/雨课堂复制内容，或复习笔记（AI 会自动整理成标准单选/多选/判断/填空/简答题）…")
-                                .font(.callout)
-                                .foregroundStyle(palette.textSecondary.opacity(0.65))
-                                .padding(12)
-                                .allowsHitTesting(false)
-                        }
                         TextEditor(text: $rawText)
                             .font(.callout)
                             .scrollContentBackground(.hidden)
+                            .focused($isImportEditorFocused)
                             .frame(minHeight: 170, maxHeight: 240)
                             .padding(6)
+
+                        if rawText.isEmpty && !isImportEditorFocused {
+                            Text("可直接粘贴任何学科的题目、试卷、超星/雨课堂复制内容，或复习笔记（AI 会自动整理成标准单选/多选/判断/填空/简答题）…")
+                                .font(.callout)
+                                .foregroundStyle(palette.textSecondary.opacity(0.62))
+                                .padding(12)
+                                .allowsHitTesting(false)
+                        }
                     }
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.canvas.opacity(0.65)))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 1))
