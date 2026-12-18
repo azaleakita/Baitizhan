@@ -179,6 +179,7 @@ enum SidebarDestination: Hashable {
     case slashWrong
     case slashMastered
     case slashFavorites
+    case slashNoted
     case bankSearch
     case stats
     case aiDiagnosis
@@ -311,6 +312,7 @@ final class ExamStore: ObservableObject {
     @Published var history: [Int: StudyRecord] = [:]
     @Published var favorites: Set<Int> = []
     @Published var mastered: Set<Int> = []
+    @Published var notes: [Int: String] = [:]
 
     // 刷题偏好
     @Published var themeMode: AppThemeMode = .system {
@@ -575,6 +577,7 @@ final class ExamStore: ObservableObject {
             history = [:]
             favorites = []
             mastered = []
+            notes = [:]
             lastAiReport = ""
             lastAiTime = ""
             singleMistakeCache = [:]
@@ -648,6 +651,14 @@ final class ExamStore: ObservableObject {
             mastered = Set(arr)
         } else {
             mastered = []
+        }
+
+        let notesKey = "mac_notes_\(bankId)"
+        if let data = ud.data(forKey: notesKey),
+           let decoded = try? JSONDecoder().decode([Int: String].self, from: data) {
+            notes = decoded
+        } else {
+            notes = [:]
         }
 
         let repKey = "mac_report_\(bankId)"
@@ -998,6 +1009,7 @@ final class ExamStore: ObservableObject {
         ud.removeObject(forKey: "mac_history_\(bankId)")
         ud.removeObject(forKey: "mac_favorites_\(bankId)")
         ud.removeObject(forKey: "mac_mastered_\(bankId)")
+        ud.removeObject(forKey: "mac_notes_\(bankId)")
         ud.removeObject(forKey: "mac_report_\(bankId)")
         ud.removeObject(forKey: "mac_report_time_\(bankId)")
         if activeBankId == bankId {
@@ -1014,6 +1026,41 @@ final class ExamStore: ObservableObject {
     func isWrongOrKey(_ q: Question) -> Bool {
         if q.isKey { return true }
         return (history[q.id]?.wrongs ?? 0) > 0
+    }
+
+    var notedQuestions: [Question] {
+        allQuestions.filter { hasNote(for: $0.id) }
+    }
+
+    func note(for qid: Int) -> String {
+        notes[qid] ?? ""
+    }
+
+    func hasNote(for qid: Int) -> Bool {
+        !(notes[qid] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    func saveNote(_ text: String, for qid: Int) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            if notes.removeValue(forKey: qid) == nil { return }
+        } else {
+            if notes[qid] == text { return }
+            notes[qid] = text
+        }
+        if let data = try? JSONEncoder().encode(notes) {
+            UserDefaults.standard.set(data, forKey: "mac_notes_\(activeBankId)")
+        }
+        touchBankUpdated(activeBankId)
+    }
+
+    func loadNotes(forBankId bankId: String) -> [Int: String] {
+        if bankId == activeBankId { return notes }
+        guard let data = UserDefaults.standard.data(forKey: "mac_notes_\(bankId)"),
+              let decoded = try? JSONDecoder().decode([Int: String].self, from: data) else {
+            return [:]
+        }
+        return decoded
     }
 
     func toggleFavorite(_ qid: Int) {

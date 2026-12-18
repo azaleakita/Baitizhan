@@ -203,11 +203,14 @@ struct SlashPracticeView: View {
         case shortAnswer
         case fillBlank
         case followUp
+        case note
     }
 
     @State private var followUpSending: Bool = false
     @State private var followUpTask: Task<Void, Never>? = nil
     @State private var skipNextCountRebuild: Bool = false
+    @State private var showNoteEditor: Bool = false
+    @State private var noteDraft: String = ""
     @FocusState private var focusedInput: InputFocusField?
 
     private var isShortAnswerFocused: Bool { focusedInput == .shortAnswer }
@@ -336,6 +339,12 @@ struct SlashPracticeView: View {
                                 // 作答后解析区（带明显语义色条）
                                 if isCurrentRevealed {
                                     explanationCard(question: q)
+                                        .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
+                                }
+
+                                // 每题个人笔记区（点右上角「笔记」随时呼出；若本题已有笔记，作答后自动展示）
+                                if showNoteEditor || (isCurrentRevealed && store.hasNote(for: q.id)) {
+                                    questionNoteCard(question: q)
                                         .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .top)))
                                 }
                             }
@@ -505,6 +514,23 @@ struct SlashPracticeView: View {
                         .tint(.green)
                         .help("标记为已掌握，后续刷题不再出现")
                     }
+
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                            if showNoteEditor {
+                                showNoteEditor = false
+                                if focusedInput == .note { focusedInput = nil }
+                            } else {
+                                noteDraft = store.note(for: q.id)
+                                showNoteEditor = true
+                            }
+                        }
+                    } label: {
+                        let hasN = store.hasNote(for: q.id)
+                        Image(systemName: hasN ? "note.text" : "note.text.badge.plus")
+                            .foregroundStyle(hasN || showNoteEditor ? Color.accentColor : Color.secondary)
+                    }
+                    .help(store.hasNote(for: q.id) ? "查看 / 编辑本题笔记" : "给本题做笔记")
 
                     Button {
                         store.toggleFavorite(q.id)
@@ -817,6 +843,27 @@ struct SlashPracticeView: View {
                 selectable: true
             )
 
+            if !showNoteEditor && !store.hasNote(for: q.id) {
+                HStack {
+                    Button {
+                        noteDraft = store.note(for: q.id)
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                            showNoteEditor = true
+                        }
+                        focusedInput = .note
+                    } label: {
+                        Label("添加本题笔记", systemImage: "note.text.badge.plus")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
+            }
+
             let chatHistory = store.questionChats[q.id] ?? []
 
             Divider()
@@ -961,6 +1008,90 @@ struct SlashPracticeView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(palette.cardBorder, lineWidth: 1)
+        )
+    }
+
+    // MARK: - Per-Question Personal Note Card
+
+    @ViewBuilder
+    private func questionNoteCard(question q: Question) -> some View {
+        let isNoteFocused = focusedInput == .note
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "note.text")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(Color.orange)
+                Text("我的笔记")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
+                if !noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("已自动保存")
+                        .font(.caption2)
+                        .foregroundStyle(palette.textSecondary)
+                }
+                Spacer()
+                if !noteDraft.isEmpty {
+                    Button("清空") {
+                        noteDraft = ""
+                        store.saveNote("", for: q.id)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption)
+                    .foregroundStyle(palette.textSecondary)
+                }
+                if showNoteEditor {
+                    Button("收起") {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            showNoteEditor = false
+                            if focusedInput == .note { focusedInput = nil }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(Color.accentColor)
+                }
+            }
+
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $noteDraft)
+                    .font(.system(size: 15))
+                    .foregroundStyle(palette.textPrimary)
+                    .scrollContentBackground(.hidden)
+                    .focused($focusedInput, equals: .note)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 86, maxHeight: 180)
+                    .onChange(of: noteDraft) { _, newVal in
+                        store.saveNote(newVal, for: q.id)
+                    }
+
+                if noteDraft.isEmpty && !isNoteFocused {
+                    Text("写下你的理解、易错提醒或记忆口诀（自动保存，支持 iCloud 同步）…")
+                        .font(.system(size: 14.5))
+                        .foregroundStyle(palette.textSecondary.opacity(0.62))
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 9)
+                        .allowsHitTesting(false)
+                }
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(palette.canvas.opacity(0.65))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(isNoteFocused ? Color.orange.opacity(0.65) : palette.cardBorder, lineWidth: isNoteFocused ? 1.5 : 1)
+            )
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.orange.opacity(0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.24), lineWidth: 1)
         )
     }
 
@@ -1132,6 +1263,15 @@ struct SlashPracticeView: View {
         store.savePracticeCheckpoint(cp, for: scopeKey)
     }
 
+    private func syncNoteForCurrentQuestion() {
+        showNoteEditor = false
+        if let q = currentQuestion {
+            noteDraft = store.note(for: q.id)
+        } else {
+            noteDraft = ""
+        }
+    }
+
     private func restoreOrBuildQueue() {
         autoNextTask?.cancel()
         aiCoachTask?.cancel()
@@ -1170,6 +1310,7 @@ struct SlashPracticeView: View {
                 if let curQ = currentQuestion, let cached = store.singleMistakeCache[curQ.id] {
                     aiCoachTip = cached
                 }
+                syncNoteForCurrentQuestion()
                 return
             }
         }
@@ -1205,6 +1346,7 @@ struct SlashPracticeView: View {
         } else {
             saveCheckpoint()
         }
+        syncNoteForCurrentQuestion()
     }
 
     private func finalizeAnswer(question q: Question, isRight: Bool, chosen: String) {
@@ -1356,6 +1498,7 @@ struct SlashPracticeView: View {
         } else {
             saveCheckpoint()
         }
+        syncNoteForCurrentQuestion()
     }
 
     private func restoreFromMastered(question q: Question) {
@@ -1395,6 +1538,7 @@ struct SlashPracticeView: View {
         } else {
             saveCheckpoint()
         }
+        syncNoteForCurrentQuestion()
     }
 
     private func goNext() {
@@ -1418,6 +1562,7 @@ struct SlashPracticeView: View {
             if let nextQ = currentQuestion, let cached = store.singleMistakeCache[nextQ.id] {
                 aiCoachTip = cached
             }
+            syncNoteForCurrentQuestion()
             saveCheckpoint()
         } else {
             showSummarySheet = true
@@ -1447,6 +1592,7 @@ struct SlashPracticeView: View {
         if let prevQ = currentQuestion, let cached = store.singleMistakeCache[prevQ.id] {
             aiCoachTip = cached
         }
+        syncNoteForCurrentQuestion()
         saveCheckpoint()
     }
 

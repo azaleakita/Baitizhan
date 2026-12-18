@@ -11,6 +11,7 @@ struct BankSearchView: View {
     @State private var query: String = ""
     @State private var selectedChapter: String = "全部"
     @State private var onlyWrong: Bool = false
+    @State private var onlyNoted: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
     private var palette: SurfacePalette { SurfacePalette.forMode(store.themeMode, systemScheme: colorScheme) }
@@ -20,8 +21,10 @@ struct BankSearchView: View {
         return store.allQuestions.filter { q in
             if selectedChapter != "全部" && q.chapterId != selectedChapter { return false }
             if onlyWrong && !store.isWrongOrKey(q) { return false }
+            if onlyNoted && !store.hasNote(for: q.id) { return false }
             if !kw.isEmpty {
-                let hay = "\(q.stem) \(q.answer) \(q.explanation) \(q.knowledgePoint) \(q.source) \(q.chapterLabel)".lowercased()
+                let noteText = store.note(for: q.id)
+                let hay = "\(q.stem) \(q.answer) \(q.explanation) \(q.knowledgePoint) \(q.source) \(q.chapterLabel) \(noteText)".lowercased()
                 if !hay.contains(kw) { return false }
             }
             return true
@@ -40,6 +43,13 @@ struct BankSearchView: View {
                 .frame(maxWidth: 260)
 
                 Toggle("仅看错题/重点", isOn: $onlyWrong)
+                    #if os(macOS)
+                    .toggleStyle(.checkbox)
+                    #else
+                    .toggleStyle(.switch)
+                    #endif
+
+                Toggle("仅看有笔记", isOn: $onlyNoted)
                     #if os(macOS)
                     .toggleStyle(.checkbox)
                     #else
@@ -126,6 +136,22 @@ struct BankSearchView: View {
                             .padding(12)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.cardHover))
+
+                            let savedNote = store.note(for: q.id).trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !savedNote.isEmpty {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Label("我的笔记", systemImage: "note.text")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Color.orange)
+                                    Text(savedNote)
+                                        .font(.system(size: 13.5))
+                                        .foregroundStyle(palette.textPrimary)
+                                        .textSelection(.enabled)
+                                }
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color.orange.opacity(0.08)))
+                            }
                         }
                         .padding(16)
                         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(palette.cardFill))

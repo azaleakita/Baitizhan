@@ -12,6 +12,7 @@ struct CloudBankState: Codable {
     var history: [Int: StudyRecord]
     var favorites: [Int]
     var mastered: [Int]
+    var notes: [Int: String]? = nil
     var lastAiReport: String
     var lastAiTime: String
     var updatedAt: TimeInterval
@@ -207,6 +208,7 @@ extension ExamStore {
                 history: st.history,
                 favorites: Array(st.favorites).sorted(),
                 mastered: Array(st.mastered).sorted(),
+                notes: loadNotes(forBankId: bank.id),
                 lastAiReport: st.report,
                 lastAiTime: st.reportTime,
                 updatedAt: updatedAt
@@ -416,6 +418,21 @@ extension ExamStore {
                 let favs = remoteNewer ? r.favorites : l.favorites
                 let mast = remoteNewer ? r.mastered : l.mastered
 
+                // 每题笔记：双端并集保留，若同题双端都有笔记则取较新时间戳一侧
+                var mergedNotes = l.notes ?? [:]
+                for (qid, rNote) in (r.notes ?? [:]) {
+                    let rTrim = rNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if mergedNotes[qid] == nil {
+                        if !rTrim.isEmpty { mergedNotes[qid] = rNote }
+                    } else if remoteNewer {
+                        if rTrim.isEmpty {
+                            mergedNotes.removeValue(forKey: qid)
+                        } else {
+                            mergedNotes[qid] = rNote
+                        }
+                    }
+                }
+
                 // AI 诊断报告：优先保留较新且非空的报告
                 let rep: String
                 let repTime: String
@@ -434,6 +451,7 @@ extension ExamStore {
                     history: hist,
                     favorites: favs,
                     mastered: mast,
+                    notes: mergedNotes,
                     lastAiReport: rep,
                     lastAiTime: repTime,
                     updatedAt: max(l.updatedAt, r.updatedAt)
@@ -506,6 +524,9 @@ extension ExamStore {
             }
             ud.set(st.favorites, forKey: "mac_favorites_\(bid)")
             ud.set(st.mastered, forKey: "mac_mastered_\(bid)")
+            if let notesDict = st.notes, let encodedNotes = try? JSONEncoder().encode(notesDict) {
+                ud.set(encodedNotes, forKey: "mac_notes_\(bid)")
+            }
             ud.set(st.lastAiReport, forKey: "mac_report_\(bid)")
             ud.set(st.lastAiTime, forKey: "mac_report_time_\(bid)")
             ud.set(st.updatedAt, forKey: "mac_bank_updated_\(bid)")

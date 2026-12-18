@@ -552,6 +552,7 @@ final class LocalControlServer: @unchecked Sendable {
                 case "wrong": store.externalNavigationRequest = .slashWrong
                 case "mastered": store.externalNavigationRequest = .slashMastered
                 case "favorites": store.externalNavigationRequest = .slashFavorites
+                case "notes", "noted": store.externalNavigationRequest = .slashNoted
                 case "search": store.externalNavigationRequest = .bankSearch
                 case "stats": store.externalNavigationRequest = .stats
                 case "diagnosis", "aidiagnosis": store.externalNavigationRequest = .aiDiagnosis
@@ -659,6 +660,7 @@ final class LocalControlServer: @unchecked Sendable {
         case .slashWrong: return "wrong"
         case .slashMastered: return "mastered"
         case .slashFavorites: return "favorites"
+        case .slashNoted: return "notes"
         case .bankSearch: return "search"
         case .stats: return "stats"
         case .aiDiagnosis: return "diagnosis"
