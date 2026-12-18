@@ -17,6 +17,7 @@ echo "[1/4] Compiling pure native SwiftUI macOS app (Vision OCR + LocalControlSe
 swiftc -O -parse-as-library -DBLANK_EDITION \
   -sdk "$SDK_PATH" \
   "$SRC_DIR/Models.swift" \
+  "$SRC_DIR/CloudDriveSync.swift" \
   "$SRC_DIR/MathTextView.swift" \
   "$SRC_DIR/LocalControlServer.swift" \
   "$SRC_DIR/SlashView.swift" \

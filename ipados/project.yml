@@ -11,6 +11,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: ../macos/Models.swift
+      - path: ../macos/CloudDriveSync.swift
       - path: ../macos/MathTextView.swift
       - path: ../macos/SlashView.swift
       - path: ../macos/DiagnosisDashboardView.swift

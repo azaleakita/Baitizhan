@@ -1,4 +1,8 @@
 import SwiftUI
+import UniformTypeIdentifiers
+#if os(macOS)
+import AppKit
+#endif
 
 // MARK: - 1. 全册题库检索（动态全科适配）
 
@@ -231,6 +235,7 @@ struct SettingsView: View {
     @State private var showClearConfirm: Bool = false
     @State private var showRenderedPreview: Bool = false
     @State private var pendingDeleteBank: CourseBank? = nil
+    @State private var showSyncFolderPicker: Bool = false
 
     @Environment(\.colorScheme) private var colorScheme
     private var palette: SurfacePalette { SurfacePalette.forMode(store.themeMode, systemScheme: colorScheme) }
@@ -238,6 +243,89 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                // iCloud 云盘跨端同步（免开发者账号，Mac ↔ iPad 双向自动合并）
+                GroupBox("iCloud 云盘跨端同步（Mac ↔ iPad）") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 10) {
+                            Image(systemName: store.isCloudSyncConfigured ? "icloud.and.arrow.up.fill" : "icloud")
+                                .font(.title3)
+                                .foregroundStyle(store.isCloudSyncConfigured ? Color.accentColor : Color.secondary)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(store.isCloudSyncConfigured ? "已绑定目录：\(store.cloudSyncFolderName)" : "尚未绑定同步目录")
+                                        .font(.callout.weight(.semibold))
+                                    if store.isCloudSyncing {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                    }
+                                }
+                                Text(store.isCloudSyncConfigured
+                                     ? (store.cloudSyncStatus.isEmpty ? store.cloudSyncFolderPath : store.cloudSyncStatus)
+                                     : "在 Mac 与 iPad 上分别选中 iCloud 云盘里的同一个文件夹（如 BaitizhanSync）即可自动双向同步")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            Spacer()
+                        }
+
+                        if !store.cloudSyncError.isEmpty {
+                            Text(store.cloudSyncError)
+                                .font(.caption)
+                                .foregroundStyle(Color.red)
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 8).fill(palette.wrongFill))
+                        }
+
+                        if store.isCloudSyncConfigured {
+                            Toggle("自动双向同步（启动 / 切回前台自动拉取，答题后自动推送）", isOn: $store.cloudAutoSyncEnabled)
+                                .toggleStyle(.switch)
+                        }
+
+                        AdaptiveGlassGroup(spacing: 10) {
+                            HStack(spacing: 10) {
+                                if store.isCloudSyncConfigured {
+                                    Button {
+                                        store.syncWithCloudDrive(trigger: "manual")
+                                    } label: {
+                                        Label(store.isCloudSyncing ? "同步中…" : "立即双向同步", systemImage: "arrow.triangle.2.circlepath")
+                                    }
+                                    .adaptiveGlassButton(prominent: true)
+                                    .disabled(store.isCloudSyncing)
+
+                                    Button("更换目录") {
+                                        pickSyncFolder()
+                                    }
+                                    .adaptiveGlassButton(prominent: false)
+                                    .disabled(store.isCloudSyncing)
+
+                                    Spacer()
+
+                                    Button("断开同步", role: .destructive) {
+                                        store.unbindCloudSyncFolder()
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .disabled(store.isCloudSyncing)
+                                } else {
+                                    Button {
+                                        pickSyncFolder()
+                                    } label: {
+                                        Label("选择 iCloud 云盘同步文件夹…", systemImage: "folder.badge.plus")
+                                    }
+                                    .adaptiveGlassButton(prominent: true)
+                                    Spacer()
+                                }
+                            }
+                        }
+
+                        Text("同步范围：全部科目题库、刷题记录、错题本、已掌握、收藏夹、AI 诊断报告与刷题断点。为保护隐私，API Key 仅保留在本机，不会上传到云盘。")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                }
+
                 // 科目与题库管理
                 GroupBox("全科题库管理（共 \(store.banks.count) 个科目）") {
                     VStack(alignment: .leading, spacing: 10) {
@@ -459,6 +547,22 @@ struct SettingsView: View {
         }
         .background(palette.canvas)
         .navigationTitle("设置")
+        #if !os(macOS)
+        .fileImporter(
+            isPresented: $showSyncFolderPicker,
+            allowedContentTypes: [.folder],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    store.bindCloudSyncFolder(url)
+                }
+            case .failure(let err):
+                store.cloudSyncError = "选择同步目录失败：\(err.localizedDescription)"
+            }
+        }
+        #endif
         .alert("确认清空《\(store.activeBank.name)》刷题记录？", isPresented: $showClearConfirm) {
             Button("取消", role: .cancel) {}
             Button("确定清空", role: .destructive) { store.clearHistory() }
@@ -479,6 +583,28 @@ struct SettingsView: View {
         } message: {
             Text("删除后该科目的题库与刷题记录将从本机移除，无法恢复。")
         }
+    }
+
+    private func pickSyncFolder() {
+        #if os(macOS)
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.prompt = "设为同步目录"
+        panel.message = "建议在「iCloud 云盘」中新建或选中一个专用文件夹（例如 BaitizhanSync）"
+        let icloudDrive = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs")
+        if FileManager.default.fileExists(atPath: icloudDrive.path) {
+            panel.directoryURL = icloudDrive
+        }
+        if panel.runModal() == .OK, let url = panel.url {
+            store.bindCloudSyncFolder(url)
+        }
+        #else
+        showSyncFolderPicker = true
+        #endif
     }
 
     private func runTest() {

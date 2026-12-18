@@ -98,6 +98,7 @@ struct PracticeCheckpoint: Codable {
     var sessionRevealed: [Int]
     var combo: Int
     var maxCombo: Int
+    var updatedAt: TimeInterval? = nil
 }
 
 struct ChapterMeta: Identifiable, Hashable {
@@ -364,6 +365,20 @@ final class ExamStore: ObservableObject {
     @Published var currentNavigation: SidebarDestination = .slashAll
     @Published var dataRevision: Int = 0
 
+    // iCloud 云盘目录跨端同步状态
+    @Published var cloudSyncFolderName: String = ""
+    @Published var cloudSyncFolderPath: String = ""
+    @Published var cloudAutoSyncEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(cloudAutoSyncEnabled, forKey: "cloud_auto_sync_enabled") }
+    }
+    @Published var isCloudSyncing: Bool = false
+    @Published var cloudSyncStatus: String = ""
+    @Published var cloudSyncError: String = ""
+    var cloudSyncTask: Task<Void, Never>? = nil
+    var cloudPushDebounceTask: Task<Void, Never>? = nil
+    var pendingCloudResync: Bool = false
+    var isApplyingCloudSync: Bool = false
+
     var hasValidApiKey: Bool {
         !apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -442,11 +457,25 @@ final class ExamStore: ObservableObject {
         practiceCheckpoints[scopeKey]
     }
 
-    func savePracticeCheckpoint(_ cp: PracticeCheckpoint, for scopeKey: String) {
-        practiceCheckpoints[scopeKey] = cp
+    func allPracticeCheckpoints() -> [String: PracticeCheckpoint] {
+        practiceCheckpoints
+    }
+
+    func replacePracticeCheckpoints(_ newMap: [String: PracticeCheckpoint]) {
+        practiceCheckpoints = newMap
         if let data = try? JSONEncoder().encode(practiceCheckpoints) {
             try? data.write(to: checkpointsURL, options: .atomic)
         }
+    }
+
+    func savePracticeCheckpoint(_ cp: PracticeCheckpoint, for scopeKey: String) {
+        var stamped = cp
+        stamped.updatedAt = Date().timeIntervalSince1970
+        practiceCheckpoints[scopeKey] = stamped
+        if let data = try? JSONEncoder().encode(practiceCheckpoints) {
+            try? data.write(to: checkpointsURL, options: .atomic)
+        }
+        scheduleCloudSyncPush()
     }
 
     func clearPracticeCheckpoint(for scopeKey: String) {
@@ -454,6 +483,13 @@ final class ExamStore: ObservableObject {
         if let data = try? JSONEncoder().encode(practiceCheckpoints) {
             try? data.write(to: checkpointsURL, options: .atomic)
         }
+        scheduleCloudSyncPush()
+    }
+
+    func touchBankUpdated(_ bankId: String) {
+        guard !bankId.isEmpty else { return }
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "mac_bank_updated_\(bankId)")
+        scheduleCloudSyncPush()
     }
 
     private func loadPracticeCheckpoints() {
@@ -493,6 +529,15 @@ final class ExamStore: ObservableObject {
         if let savedBank = ud.string(forKey: "mac_active_bank_id"), !savedBank.isEmpty {
             activeBankId = savedBank
         }
+        if let folderName = ud.string(forKey: "cloud_sync_folder_name") {
+            cloudSyncFolderName = folderName
+        }
+        if let folderPath = ud.string(forKey: "cloud_sync_folder_path") {
+            cloudSyncFolderPath = folderPath
+        }
+        if ud.object(forKey: "cloud_auto_sync_enabled") != nil {
+            cloudAutoSyncEnabled = ud.bool(forKey: "cloud_auto_sync_enabled")
+        }
     }
 
     private func loadBanksCatalog() {
@@ -507,6 +552,10 @@ final class ExamStore: ObservableObject {
         }
         #endif
         banks = loaded
+        saveBanksCatalog()
+    }
+
+    func saveBanksCatalogPublic() {
         saveBanksCatalog()
     }
 
@@ -620,6 +669,7 @@ final class ExamStore: ObservableObject {
         }
         banks.append(normalized)
         saveBanksCatalog()
+        touchBankUpdated(normalized.id)
         if switchToIt {
             selectBank(normalized.id)
         }
@@ -660,6 +710,7 @@ final class ExamStore: ObservableObject {
         if activeBankId == bankId {
             allQuestions = existing
         }
+        touchBankUpdated(bankId)
     }
 
     func updateBankProfile(_ updated: CourseBank) {
@@ -968,16 +1019,19 @@ final class ExamStore: ObservableObject {
     func toggleFavorite(_ qid: Int) {
         if favorites.contains(qid) { favorites.remove(qid) } else { favorites.insert(qid) }
         UserDefaults.standard.set(Array(favorites), forKey: "mac_favorites_\(activeBankId)")
+        touchBankUpdated(activeBankId)
     }
 
     func markMastered(_ qid: Int) {
         mastered.insert(qid)
         UserDefaults.standard.set(Array(mastered), forKey: "mac_mastered_\(activeBankId)")
+        touchBankUpdated(activeBankId)
     }
 
     func unmarkMastered(_ qid: Int) {
         mastered.remove(qid)
         UserDefaults.standard.set(Array(mastered), forKey: "mac_mastered_\(activeBankId)")
+        touchBankUpdated(activeBankId)
     }
 
     func recordAttempt(question: Question, isRight: Bool, chosen: String) {
@@ -992,6 +1046,7 @@ final class ExamStore: ObservableObject {
         if let data = try? JSONEncoder().encode(history) {
             UserDefaults.standard.set(data, forKey: "mac_history_\(activeBankId)")
         }
+        touchBankUpdated(activeBankId)
 
         if !isRight && aiProactiveEnabled && hasValidApiKey && wrongsSinceLastAi >= 3 && !isAutoDiagnosing {
             runDiagnosisInBackground(markUnread: true)

@@ -8,6 +8,7 @@ import UIKit
 @main
 struct AIExamMacApp: App {
     @StateObject private var store = ExamStore()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -17,11 +18,19 @@ struct AIExamMacApp: App {
                 .frame(minWidth: 960, minHeight: 650)
                 #endif
                 .preferredColorScheme(store.themeMode.preferredScheme)
-                #if os(macOS)
                 .onAppear {
+                    #if os(macOS)
                     LocalControlServer.shared.start(store: store)
+                    #endif
+                    if store.isCloudSyncConfigured && store.cloudAutoSyncEnabled {
+                        store.syncWithCloudDrive(trigger: "launch")
+                    }
                 }
-                #endif
+                .onChange(of: scenePhase) { _, newPhase in
+                    if newPhase == .active && store.isCloudSyncConfigured && store.cloudAutoSyncEnabled {
+                        store.syncWithCloudDrive(trigger: "foreground")
+                    }
+                }
         }
         #if os(macOS)
         .windowToolbarStyle(.unified)
