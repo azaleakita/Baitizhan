@@ -169,6 +169,317 @@ struct BankSearchView: View {
     }
 }
 
+// MARK: - 1.5 便签栏（每题笔记直观展示墙）
+
+struct NotesBoardView: View {
+    @EnvironmentObject var store: ExamStore
+    @State private var query: String = ""
+    @State private var selectedChapter: String = "全部"
+    @State private var editingQuestionId: Int? = nil
+    @State private var editingDraft: String = ""
+    @State private var expandedQuestionIds: Set<Int> = []
+    @State private var pendingDeleteNoteId: Int? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+    private var palette: SurfacePalette { SurfacePalette.forMode(store.themeMode, systemScheme: colorScheme) }
+
+    private var isDarkAppearance: Bool {
+        switch store.themeMode {
+        case .dark: return true
+        case .light, .beige: return false
+        case .system: return colorScheme == .dark
+        }
+    }
+
+    private var stickyFill: Color {
+        if isDarkAppearance {
+            return Color(red: 0.20, green: 0.175, blue: 0.125)
+        } else if store.themeMode == .beige {
+            return Color(red: 0.985, green: 0.955, blue: 0.855)
+        } else {
+            return Color(red: 1.0, green: 0.982, blue: 0.905)
+        }
+    }
+
+    private var stickyBorder: Color {
+        isDarkAppearance
+            ? Color.orange.opacity(0.28)
+            : Color.orange.opacity(0.32)
+    }
+
+    private var filteredNoted: [Question] {
+        let kw = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return store.notedQuestions.filter { q in
+            if selectedChapter != "全部" && q.chapterId != selectedChapter { return false }
+            if !kw.isEmpty {
+                let noteText = store.note(for: q.id)
+                let hay = "\(noteText) \(q.stem) \(q.answer) \(q.knowledgePoint) \(q.chapterLabel)".lowercased()
+                if !hay.contains(kw) { return false }
+            }
+            return true
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Picker("章节", selection: $selectedChapter) {
+                    Text("全部章节").tag("全部")
+                    ForEach(store.activeChapters) { ch in
+                        Text(ch.label).tag(ch.id)
+                    }
+                }
+                .frame(maxWidth: 240)
+
+                Spacer()
+
+                Text("共 \(filteredNoted.count) 条便签")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.textSecondary)
+            }
+            .padding(.horizontal, 26)
+            .padding(.vertical, 12)
+
+            Divider()
+
+            if filteredNoted.isEmpty {
+                ContentUnavailableView(
+                    store.notedQuestions.isEmpty ? "便签栏还是空的" : "没有找到匹配的便签",
+                    systemImage: "note.text",
+                    description: Text(store.notedQuestions.isEmpty
+                        ? "刷题时点击右上角「笔记」图标写下要点，就会以彩色便签的形式直接展示在这里"
+                        : "请尝试更换搜索关键词或切换章节筛选")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 310, maximum: 460), spacing: 16, alignment: .top)],
+                        alignment: .leading,
+                        spacing: 16
+                    ) {
+                        ForEach(filteredNoted) { q in
+                            stickyNoteCard(for: q)
+                        }
+                    }
+                    .padding(.horizontal, 26)
+                    .padding(.vertical, 20)
+                }
+                .adaptiveSoftScrollEdge()
+            }
+        }
+        .background(palette.canvas)
+        .navigationTitle("\(store.activeBank.name) · 笔记便签栏")
+        .searchable(text: $query, prompt: "搜索便签内容、题干或知识点")
+        .onChange(of: store.activeBankId) { _, _ in
+            selectedChapter = "全部"
+            editingQuestionId = nil
+        }
+        .alert("确认删除这条便签笔记？", isPresented: Binding(
+            get: { pendingDeleteNoteId != nil },
+            set: { if !$0 { pendingDeleteNoteId = nil } }
+        )) {
+            Button("取消", role: .cancel) { pendingDeleteNoteId = nil }
+            Button("删除", role: .destructive) {
+                if let qid = pendingDeleteNoteId {
+                    if editingQuestionId == qid { editingQuestionId = nil }
+                    store.saveNote("", for: qid)
+                }
+                pendingDeleteNoteId = nil
+            }
+        } message: {
+            Text("仅删除该题的个人笔记，不会删除原题。")
+        }
+    }
+
+    @ViewBuilder
+    private func stickyNoteCard(for q: Question) -> some View {
+        let isEditing = editingQuestionId == q.id
+        let isExpanded = expandedQuestionIds.contains(q.id)
+
+        VStack(alignment: .leading, spacing: 0) {
+            // 便签顶部暖色装饰边条
+            Rectangle()
+                .fill(LinearGradient(
+                    colors: [Color.orange.opacity(0.85), Color.yellow.opacity(0.75)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                ))
+                .frame(height: 4)
+
+            VStack(alignment: .leading, spacing: 12) {
+                // 便签头部：章节标签 + 编辑/删除操作
+                HStack(spacing: 8) {
+                    Text("\(q.chapterLabel) · \(q.type) · #\(q.id)")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.orange)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Capsule().fill(Color.orange.opacity(0.14)))
+
+                    Spacer()
+
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            if isEditing {
+                                store.saveNote(editingDraft, for: q.id)
+                                editingQuestionId = nil
+                            } else {
+                                if let prevId = editingQuestionId {
+                                    store.saveNote(editingDraft, for: prevId)
+                                }
+                                editingDraft = store.note(for: q.id)
+                                editingQuestionId = q.id
+                            }
+                        }
+                    } label: {
+                        Text(isEditing ? "完成" : "编辑")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(isEditing ? Color.accentColor : palette.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        pendingDeleteNoteId = q.id
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.caption)
+                            .foregroundStyle(palette.textSecondary.opacity(0.8))
+                    }
+                    .buttonStyle(.plain)
+                    .help("删除便签")
+                }
+
+                // 便签正文（直接展示，点击「编辑」或双击可就地修改并自动保存）
+                if isEditing {
+                    TextEditor(text: $editingDraft)
+                        .font(.system(size: 15.5))
+                        .foregroundStyle(palette.textPrimary)
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 110, maxHeight: 220)
+                        .padding(8)
+                        .onChange(of: editingDraft) { _, newVal in
+                            if !newVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                store.saveNote(newVal, for: q.id)
+                            }
+                        }
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(palette.canvas.opacity(0.65))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.orange.opacity(0.55), lineWidth: 1.2)
+                        )
+                } else {
+                    MathTextView(
+                        rawText: store.note(for: q.id),
+                        fontSize: 15.5,
+                        weight: .regular,
+                        color: palette.textPrimary,
+                        lineSpacing: 5,
+                        selectable: true
+                    )
+                    .frame(maxWidth: .infinity, minHeight: 42, alignment: .topLeading)
+                    .contentShape(Rectangle())
+                    .onTapGesture(count: 2) {
+                        if let prevId = editingQuestionId {
+                            store.saveNote(editingDraft, for: prevId)
+                        }
+                        editingDraft = store.note(for: q.id)
+                        editingQuestionId = q.id
+                    }
+                }
+
+                Divider()
+                    .overlay(Color.orange.opacity(0.18))
+
+                // 关联原题区（默认显示精简题干，一键展开完整原题与标准答案解析）
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.2)) {
+                            if isExpanded {
+                                expandedQuestionIds.remove(q.id)
+                            } else {
+                                expandedQuestionIds.insert(q.id)
+                            }
+                        }
+                    } label: {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(palette.textSecondary)
+                                .padding(.top, 3)
+                            Text(q.stem)
+                                .font(.caption)
+                                .foregroundStyle(palette.textSecondary)
+                                .lineLimit(isExpanded ? nil : 2)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 4)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    if isExpanded {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !q.options.isEmpty {
+                                ForEach(q.options) { opt in
+                                    let isRight = q.type == "多选题" ? q.answer.contains(opt.key) : opt.key == q.answer
+                                    MathTextView(
+                                        rawText: q.type == "判断题" ? opt.text : "\(opt.key). \(opt.text)",
+                                        fontSize: 12.5,
+                                        weight: isRight ? .semibold : .regular,
+                                        color: isRight ? Color.green : palette.textSecondary,
+                                        lineSpacing: 2,
+                                        selectable: false
+                                    )
+                                }
+                            }
+
+                            MathTextView(
+                                rawText: "正确答案：\(q.effectiveAnswer(allShortAnswer: store.allShortAnswerMode))",
+                                fontSize: 13,
+                                weight: .semibold,
+                                color: Color.accentColor,
+                                lineSpacing: 3,
+                                selectable: true
+                            )
+                            .padding(.top, 2)
+
+                            MathTextView(
+                                rawText: q.explanation,
+                                fontSize: 12.5,
+                                weight: .regular,
+                                color: palette.textSecondary,
+                                lineSpacing: 3,
+                                selectable: true
+                            )
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(palette.canvas.opacity(0.60))
+                        )
+                    }
+                }
+            }
+            .padding(16)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(stickyFill)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(stickyBorder, lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(isDarkAppearance ? 0.22 : 0.06), radius: 8, y: 3)
+    }
+}
+
 // MARK: - 2. 刷题记录与统计（动态全科适配）
 
 struct StatsView: View {

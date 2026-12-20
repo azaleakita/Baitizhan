@@ -65,7 +65,7 @@ struct RootSplitView: View {
                         .tag(SidebarDestination.slashMastered)
                     sidebarRow(title: "收藏", subtitle: "\(store.favorites.count) 题", icon: "star")
                         .tag(SidebarDestination.slashFavorites)
-                    sidebarRow(title: "笔记", subtitle: "\(store.notedQuestions.count) 题", icon: "note.text")
+                    sidebarRow(title: "笔记", subtitle: "\(store.notedQuestions.count) 条便签", icon: "note.text")
                         .tag(SidebarDestination.slashNoted)
                     sidebarRow(title: "全册检索", subtitle: "关键词查找", icon: "magnifyingglass")
                         .tag(SidebarDestination.bankSearch)
@@ -261,13 +261,7 @@ struct RootSplitView: View {
                 onGoSettings: { selection = .settings }
             )
         case .slashNoted:
-            SlashPracticeView(
-                scopeTitle: "\(store.activeBank.name) · 笔记",
-                baseQuestions: store.notedQuestions,
-                onGoAi: { selection = .aiDiagnosis },
-                onGoImport: { selection = .importBank },
-                onGoSettings: { selection = .settings }
-            )
+            NotesBoardView()
         case .bankSearch:
             BankSearchView()
         case .stats:
