@@ -23,14 +23,30 @@ struct AIExamMacApp: App {
                     LocalControlServer.shared.start(store: store)
                     #endif
                     if store.isCloudSyncConfigured && store.cloudAutoSyncEnabled {
+                        store.startCloudSyncMonitoring()
                         store.syncWithCloudDrive(trigger: "launch")
                     }
                 }
-                .onChange(of: scenePhase) { _, newPhase in
-                    if newPhase == .active && store.isCloudSyncConfigured && store.cloudAutoSyncEnabled {
+                #if os(macOS)
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    if store.isCloudSyncConfigured && store.cloudAutoSyncEnabled {
+                        store.startCloudSyncMonitoring()
                         store.syncWithCloudDrive(trigger: "foreground")
                     }
                 }
+                #else
+                .onChange(of: scenePhase) { _, newPhase in
+                    if newPhase == .active {
+                        if store.isCloudSyncConfigured && store.cloudAutoSyncEnabled {
+                            store.startCloudSyncMonitoring()
+                            store.syncWithCloudDrive(trigger: "foreground")
+                        }
+                    } else if newPhase == .background {
+                        // iOS/iPadOS 进入后台前必须注销 NSFilePresenter，避免被系统挂起时强杀
+                        store.stopCloudSyncMonitoring()
+                    }
+                }
+                #endif
         }
         #if os(macOS)
         .windowToolbarStyle(.unified)

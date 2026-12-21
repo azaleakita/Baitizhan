@@ -366,18 +366,30 @@ final class ExamStore: ObservableObject {
     @Published var externalNavigationRequest: SidebarDestination? = nil
     @Published var currentNavigation: SidebarDestination = .slashAll
     @Published var dataRevision: Int = 0
+    @Published var cloudSyncRevision: Int = 0
 
     // iCloud 云盘目录跨端同步状态
     @Published var cloudSyncFolderName: String = ""
     @Published var cloudSyncFolderPath: String = ""
     @Published var cloudAutoSyncEnabled: Bool = true {
-        didSet { UserDefaults.standard.set(cloudAutoSyncEnabled, forKey: "cloud_auto_sync_enabled") }
+        didSet {
+            UserDefaults.standard.set(cloudAutoSyncEnabled, forKey: "cloud_auto_sync_enabled")
+            if cloudAutoSyncEnabled {
+                startCloudSyncMonitoring()
+            } else {
+                stopCloudSyncMonitoring()
+            }
+        }
     }
     @Published var isCloudSyncing: Bool = false
     @Published var cloudSyncStatus: String = ""
     @Published var cloudSyncError: String = ""
     var cloudSyncTask: Task<Void, Never>? = nil
     var cloudPushDebounceTask: Task<Void, Never>? = nil
+    var cloudPollTask: Task<Void, Never>? = nil
+    var cloudFilePresenter: CloudSyncFilePresenter? = nil
+    var lastObservedCloudModDate: Date? = nil
+    var lastSelfWriteAt: Date = .distantPast
     var pendingCloudResync: Bool = false
     var isApplyingCloudSync: Bool = false
 
@@ -467,6 +479,43 @@ final class ExamStore: ObservableObject {
         practiceCheckpoints = newMap
         if let data = try? JSONEncoder().encode(practiceCheckpoints) {
             try? data.write(to: checkpointsURL, options: .atomic)
+        }
+    }
+
+    func removePracticeCheckpoints(forBankId bankId: String) {
+        let prefix = "\(bankId)|"
+        let before = practiceCheckpoints.count
+        practiceCheckpoints = practiceCheckpoints.filter { !$0.key.hasPrefix(prefix) }
+        if practiceCheckpoints.count != before,
+           let data = try? JSONEncoder().encode(practiceCheckpoints) {
+            try? data.write(to: checkpointsURL, options: .atomic)
+        }
+    }
+
+    func loadDeletedBanks() -> [String: TimeInterval] {
+        guard let data = UserDefaults.standard.data(forKey: "cloud_deleted_banks"),
+              let decoded = try? JSONDecoder().decode([String: TimeInterval].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    func saveDeletedBanks(_ map: [String: TimeInterval]) {
+        if let data = try? JSONEncoder().encode(map) {
+            UserDefaults.standard.set(data, forKey: "cloud_deleted_banks")
+        }
+    }
+
+    func recordBankDeleted(_ bankId: String) {
+        var map = loadDeletedBanks()
+        map[bankId] = Date().timeIntervalSince1970
+        saveDeletedBanks(map)
+    }
+
+    func clearBankDeletedTombstone(_ bankId: String) {
+        var map = loadDeletedBanks()
+        if map.removeValue(forKey: bankId) != nil {
+            saveDeletedBanks(map)
         }
     }
 
@@ -680,6 +729,7 @@ final class ExamStore: ObservableObject {
         }
         banks.append(normalized)
         saveBanksCatalog()
+        clearBankDeletedTombstone(normalized.id)
         touchBankUpdated(normalized.id)
         if switchToIt {
             selectBank(normalized.id)
@@ -1012,6 +1062,10 @@ final class ExamStore: ObservableObject {
         ud.removeObject(forKey: "mac_notes_\(bankId)")
         ud.removeObject(forKey: "mac_report_\(bankId)")
         ud.removeObject(forKey: "mac_report_time_\(bankId)")
+        ud.removeObject(forKey: "mac_bank_updated_\(bankId)")
+        ud.removeObject(forKey: "mac_bank_cleared_\(bankId)")
+        removePracticeCheckpoints(forBankId: bankId)
+        recordBankDeleted(bankId)
         if activeBankId == bankId {
             #if BLANK_EDITION
             selectBank(banks.first?.id ?? "")
@@ -1019,6 +1073,7 @@ final class ExamStore: ObservableObject {
             selectBank(CourseBank.builtInAiIntro.id)
             #endif
         }
+        scheduleCloudSyncPush()
     }
 
     // MARK: - Study Actions
@@ -1209,6 +1264,9 @@ final class ExamStore: ObservableObject {
             ud.removeObject(forKey: "mac_last_report")
             ud.removeObject(forKey: "mac_last_report_time")
         }
+        ud.set(Date().timeIntervalSince1970, forKey: "mac_bank_cleared_\(activeBankId)")
+        removePracticeCheckpoints(forBankId: activeBankId)
+        touchBankUpdated(activeBankId)
     }
 
     var totalAttempts: Int { history.values.reduce(0) { $0 + $1.attempts } }

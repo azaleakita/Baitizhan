@@ -572,13 +572,17 @@ struct SlashPracticeView: View {
                 restoreOrBuildQueue()
             }
         }
+        .onChange(of: store.cloudSyncRevision) { _, _ in
+            restoreOrBuildQueue(persistIfRebuilt: false)
+        }
         .onChange(of: store.dataRevision) { _, _ in
             let latestById = Dictionary(uniqueKeysWithValues: baseQuestions.map { ($0.id, $0) })
             let updatedQueue = queue.compactMap { latestById[$0.id] }
             if updatedQueue.count == queue.count && !updatedQueue.isEmpty {
                 queue = updatedQueue
+                syncNoteForCurrentQuestion()
             } else {
-                rebuildQueue()
+                restoreOrBuildQueue(persistIfRebuilt: false)
             }
         }
         .sheet(isPresented: $showSummarySheet) { summarySheet }
@@ -1272,7 +1276,7 @@ struct SlashPracticeView: View {
         }
     }
 
-    private func restoreOrBuildQueue() {
+    private func restoreOrBuildQueue(persistIfRebuilt: Bool = true) {
         autoNextTask?.cancel()
         aiCoachTask?.cancel()
         followUpTask?.cancel()
@@ -1316,10 +1320,10 @@ struct SlashPracticeView: View {
         }
 
         selectedType = "全部"
-        rebuildQueue()
+        rebuildQueue(persistCheckpoint: persistIfRebuilt)
     }
 
-    private func rebuildQueue(custom: [Question]? = nil) {
+    private func rebuildQueue(custom: [Question]? = nil, persistCheckpoint: Bool = true) {
         autoNextTask?.cancel()
         aiCoachTask?.cancel()
         followUpTask?.cancel()
@@ -1341,10 +1345,12 @@ struct SlashPracticeView: View {
         freeInputText = ""
         combo = 0
         maxCombo = 0
-        if queue.isEmpty {
-            store.clearPracticeCheckpoint(for: scopeKey)
-        } else {
-            saveCheckpoint()
+        if persistCheckpoint {
+            if queue.isEmpty {
+                store.clearPracticeCheckpoint(for: scopeKey)
+            } else {
+                saveCheckpoint()
+            }
         }
         syncNoteForCurrentQuestion()
     }
