@@ -55,6 +55,7 @@ struct ExamModeView: View {
     @State private var showAnswerSheet: Bool = false
     @State private var showSubmitConfirm: Bool = false
     @State private var showExitConfirm: Bool = false
+    @State private var lastSingleTap: (qid: Int, key: String, at: Date)? = nil
 
     // 主观题核对暂存
     @State private var pendingAnswers: [ExamAnswerRecord] = []
@@ -560,7 +561,21 @@ struct ExamModeView: View {
                             ForEach(q.options) { opt in
                                 let isSelected = (picked == opt.key)
                                 Button {
+                                    let now = Date()
+                                    let isDoubleTap = lastSingleTap.map {
+                                        $0.qid == q.id && $0.key == opt.key && now.timeIntervalSince($0.at) <= 0.45
+                                    } ?? false
                                     singleAnswers[q.id] = opt.key
+                                    if isDoubleTap {
+                                        lastSingleTap = nil
+                                        if currentIdx < total - 1 {
+                                            currentIdx += 1
+                                        } else {
+                                            showSubmitConfirm = true
+                                        }
+                                    } else {
+                                        lastSingleTap = (q.id, opt.key, now)
+                                    }
                                 } label: {
                                     HStack(alignment: .top, spacing: 14) {
                                         Text(q.type == "判断题" ? opt.text : "\(opt.key).")
@@ -596,6 +611,11 @@ struct ExamModeView: View {
                                 }
                                 .buttonStyle(.plain)
                             }
+                            Text("提示：双击选项可快速切到下一题")
+                                .font(.caption)
+                                .foregroundStyle(palette.textSecondary.opacity(0.8))
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .padding(.top, 2)
                         }
                     } else if q.type == "多选题" {
                         let pickedSet = multiAnswers[q.id] ?? []

@@ -36,6 +36,7 @@ public sealed partial class ExamModePage : Page
     private int _timeLimitMinutes;
     private DispatcherTimer? _timer;
     private bool _suppressTextEvents;
+    private (int Qid, string Key, DateTime At)? _lastSingleTap;
 
     private ExamSessionRecord? _activeResult;
     private bool _openedFromHistory;
@@ -524,9 +525,45 @@ public sealed partial class ExamModePage : Page
                     BorderThickness = new Thickness(isSel ? 1.5 : 1),
                     Child = grid
                 };
-                card.PointerPressed += (_, _) => { _singleAnswers[q.Id] = optKey; RenderExamQuestion(); };
+                card.PointerPressed += (_, _) =>
+                {
+                    var now = DateTime.UtcNow;
+                    var isDoubleTap = _lastSingleTap is { } prev
+                        && prev.Qid == q.Id
+                        && prev.Key == optKey
+                        && (now - prev.At).TotalMilliseconds <= 450;
+                    _singleAnswers[q.Id] = optKey;
+                    if (isDoubleTap)
+                    {
+                        _lastSingleTap = null;
+                        if (_currentIdx < _examQuestions.Count - 1)
+                        {
+                            _currentIdx++;
+                            RenderExamQuestion();
+                        }
+                        else
+                        {
+                            RenderExamQuestion();
+                            SubmitExamBtn_Click(this, new RoutedEventArgs());
+                        }
+                    }
+                    else
+                    {
+                        _lastSingleTap = (q.Id, optKey, now);
+                        RenderExamQuestion();
+                    }
+                };
                 ExamOptionsPanel.Children.Add(card);
             }
+            ExamOptionsPanel.Children.Add(new TextBlock
+            {
+                Text = "提示：双击选项可快速切到下一题",
+                FontSize = 12,
+                Foreground = pal.TextSecondary,
+                Opacity = 0.8,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
         }
         else if (q.Type == "多选题")
         {
