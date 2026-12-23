@@ -13,27 +13,53 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <!-- 顶部标题栏 + 右上角操作（斩杀 / 收藏 / 筛选） -->
+        <!-- 顶部标题栏 + 右上角操作（斩杀 / 笔记 / 收藏 / 筛选） -->
         <Grid Grid.Row="0" Padding="32,16,32,12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <TextBlock
-                x:Name="PageTitleText"
-                Text="百题斩"
-                FontSize="22"
-                FontWeight="SemiBold"
-                VerticalAlignment="Center"/>
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <TextBlock
+                    x:Name="PageTitleText"
+                    Text="百题斩"
+                    FontSize="22"
+                    FontWeight="SemiBold"
+                    VerticalAlignment="Center"/>
+                <Border
+                    x:Name="ShortAnswerModePill"
+                    Visibility="Collapsed"
+                    CornerRadius="10"
+                    Padding="8,3"
+                    VerticalAlignment="Center"
+                    Background="{ThemeResource AccentFillColorDefaultBrush}">
+                    <TextBlock Text="全简答" FontSize="11.5" FontWeight="SemiBold" Foreground="White"/>
+                </Border>
+            </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Button x:Name="RemoveWrongBtn" Visibility="Collapsed" Click="RemoveWrongBtn_Click" CornerRadius="8" Padding="12,6" ToolTipService.ToolTip="将本题移出错题本（保留在全部题目中，再次答错会自动重新收录）">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE738;" FontSize="14"/>
+                        <TextBlock Text="移出错题" FontWeight="SemiBold"/>
+                    </StackPanel>
+                </Button>
                 <Button x:Name="SlashMasterBtn" Click="SlashMasterBtn_Click" CornerRadius="8" Padding="12,6">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <FontIcon x:Name="SlashMasterIcon" Glyph="&#xE73E;" FontSize="14"/>
                         <TextBlock x:Name="SlashMasterLabel" Text="斩杀" FontWeight="SemiBold"/>
                     </StackPanel>
                 </Button>
+                <Button x:Name="NoteToggleBtn" Click="NoteToggleBtn_Click" CornerRadius="8" Padding="10,6" ToolTipService.ToolTip="本题笔记">
+                    <FontIcon x:Name="NoteToggleIcon" Glyph="&#xE70B;" FontSize="15"/>
+                </Button>
                 <Button x:Name="FavBtn" Click="FavBtn_Click" CornerRadius="8" Padding="10,6" ToolTipService.ToolTip="收藏本题">
                     <FontIcon x:Name="FavIcon" Glyph="&#xE734;" FontSize="15"/>
+                </Button>
+                <Button x:Name="ResetWrongBtn" Visibility="Collapsed" Click="ResetWrongBtn_Click" CornerRadius="8" Padding="10,6" ToolTipService.ToolTip="重置当前科目错题本">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <FontIcon Glyph="&#xE74D;" FontSize="13"/>
+                        <TextBlock Text="重置错题本"/>
+                    </StackPanel>
                 </Button>
                 <Button x:Name="FilterBtn" Click="FilterBtn_Click" CornerRadius="8" Padding="12,6">
                     <StackPanel Orientation="Horizontal" Spacing="6">
@@ -84,12 +110,12 @@
                         MaxWidth="840"
                         HorizontalAlignment="Stretch"
                         Padding="40,16,40,32"
-                        Spacing="24">
+                        Spacing="22">
                         <StackPanel.RenderTransform>
                             <TranslateTransform x:Name="CardSlideTransform"/>
                         </StackPanel.RenderTransform>
 
-                        <!-- 题干（最高视觉权重 26px） -->
+                        <!-- 题干（最高视觉权重 26px，支持 LaTeX 数学排版） -->
                         <TextBlock
                             x:Name="StemText"
                             FontSize="26"
@@ -140,7 +166,7 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <!-- 解析卡片 + AI 即时点拨与多轮追问对话框 -->
+                        <!-- 解析卡片 + 历史统计 + AI 即时点拨与多轮追问对话框 -->
                         <Border
                             x:Name="ExplanationCard"
                             Visibility="Collapsed"
@@ -148,7 +174,17 @@
                             Padding="20"
                             BorderThickness="1">
                             <StackPanel Spacing="12">
-                                <TextBlock x:Name="ResultStatusText" FontSize="16" FontWeight="SemiBold"/>
+                                <Grid>
+                                    <TextBlock x:Name="ResultStatusText" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <Border
+                                        x:Name="AttemptStatsPill"
+                                        HorizontalAlignment="Right"
+                                        CornerRadius="10"
+                                        Padding="10,3"
+                                        Visibility="Collapsed">
+                                        <TextBlock x:Name="AttemptStatsText" FontSize="12.5" FontWeight="SemiBold"/>
+                                    </Border>
+                                </Grid>
                                 <TextBlock x:Name="CorrectAnswerText" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
                                 <TextBlock x:Name="ExplanationText" FontSize="15.5" LineHeight="24" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
 
@@ -209,6 +245,39 @@
                                         </Grid>
                                     </StackPanel>
                                 </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 每题个人便签笔记卡 -->
+                        <Border
+                            x:Name="NoteCard"
+                            Visibility="Collapsed"
+                            CornerRadius="14"
+                            Padding="16"
+                            BorderThickness="1">
+                            <StackPanel Spacing="8">
+                                <Grid>
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <FontIcon x:Name="NoteCardIcon" Glyph="&#xE70B;" FontSize="14"/>
+                                        <TextBlock x:Name="NoteCardTitle" Text="本题笔记（自动保存 · 支持云盘同步）" FontSize="13.5" FontWeight="SemiBold"/>
+                                    </StackPanel>
+                                    <HyperlinkButton
+                                        x:Name="ClearNoteBtn"
+                                        Content="清空笔记"
+                                        HorizontalAlignment="Right"
+                                        FontSize="12"
+                                        Click="ClearNoteBtn_Click"/>
+                                </Grid>
+                                <TextBox
+                                    x:Name="NoteInputBox"
+                                    AcceptsReturn="True"
+                                    TextWrapping="Wrap"
+                                    MinHeight="72"
+                                    MaxHeight="200"
+                                    FontSize="14.5"
+                                    PlaceholderText="写下你的理解、易错提醒或记忆口诀（自动保存，支持跨端云盘同步）…"
+                                    TextChanged="NoteInputBox_TextChanged"
+                                    LostFocus="NoteInputBox_LostFocus"/>
                             </StackPanel>
                         </Border>
                     </StackPanel>

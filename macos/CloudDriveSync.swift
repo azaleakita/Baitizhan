@@ -12,6 +12,7 @@ struct CloudBankState: Codable, Equatable {
     var history: [Int: StudyRecord]
     var favorites: [Int]
     var mastered: [Int]
+    var removedFromWrong: [Int]? = nil
     var notes: [Int: String]? = nil
     var lastAiReport: String
     var lastAiTime: String
@@ -389,6 +390,7 @@ extension ExamStore {
                 history: st.history,
                 favorites: Array(st.favorites).sorted(),
                 mastered: Array(st.mastered).sorted(),
+                removedFromWrong: Array(loadRemovedFromWrong(forBankId: bank.id)).sorted(),
                 notes: loadNotes(forBankId: bank.id),
                 lastAiReport: st.report,
                 lastAiTime: st.reportTime,
@@ -805,11 +807,24 @@ extension ExamStore {
                     repTime = r.lastAiTime
                 }
 
+                let mergedRemovedWrong: [Int]?
+                if let rRem = r.removedFromWrong {
+                    let lRem = l.removedFromWrong ?? []
+                    if l.updatedAt == 0 && r.updatedAt == 0 {
+                        mergedRemovedWrong = Array(Set(lRem).union(rRem)).sorted()
+                    } else {
+                        mergedRemovedWrong = remoteNewer ? rRem : lRem
+                    }
+                } else {
+                    mergedRemovedWrong = l.removedFromWrong
+                }
+
                 let mergedCleared = max(lCleared, rCleared)
                 mergedStates[b.id] = CloudBankState(
                     history: hist,
                     favorites: favs,
                     mastered: mast,
+                    removedFromWrong: mergedRemovedWrong,
                     notes: mergedNotes,
                     lastAiReport: rep,
                     lastAiTime: repTime,
@@ -919,6 +934,7 @@ extension ExamStore {
             ud.removeObject(forKey: "mac_history_\(obsoleteId)")
             ud.removeObject(forKey: "mac_favorites_\(obsoleteId)")
             ud.removeObject(forKey: "mac_mastered_\(obsoleteId)")
+            ud.removeObject(forKey: "mac_removed_wrong_\(obsoleteId)")
             ud.removeObject(forKey: "mac_notes_\(obsoleteId)")
             ud.removeObject(forKey: "mac_report_\(obsoleteId)")
             ud.removeObject(forKey: "mac_report_time_\(obsoleteId)")
@@ -943,6 +959,9 @@ extension ExamStore {
             }
             ud.set(st.favorites, forKey: "mac_favorites_\(bid)")
             ud.set(st.mastered, forKey: "mac_mastered_\(bid)")
+            if let remWrong = st.removedFromWrong {
+                ud.set(remWrong, forKey: "mac_removed_wrong_\(bid)")
+            }
             if let notesDict = st.notes, let encodedNotes = try? JSONEncoder().encode(notesDict) {
                 ud.set(encodedNotes, forKey: "mac_notes_\(bid)")
             }

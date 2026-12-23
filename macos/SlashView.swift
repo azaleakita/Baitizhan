@@ -166,6 +166,7 @@ struct SlashPracticeView: View {
     let scopeTitle: String
     let baseQuestions: [Question]
     var isMasteredScope: Bool = false
+    var isWrongScope: Bool = false
     let onGoAi: () -> Void
     var onGoImport: (() -> Void)? = nil
     var onGoSettings: (() -> Void)? = nil
@@ -183,6 +184,7 @@ struct SlashPracticeView: View {
     @State private var slideForward: Bool = true
     @State private var showFilterPopover: Bool = false
     @State private var showSummarySheet: Bool = false
+    @State private var showResetWrongConfirm: Bool = false
     @State private var hoveredOptionKey: String? = nil
     @State private var autoNextTask: Task<Void, Never>? = nil
     @State private var feedbackTask: Task<Void, Never>? = nil
@@ -486,15 +488,17 @@ struct SlashPracticeView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView(
-                    isMasteredScope ? "还没有已掌握的题目" : "暂无符合条件的题目",
-                    systemImage: isMasteredScope ? "checkmark.seal" : "doc.text.magnifyingglass",
-                    description: Text(isMasteredScope ? "在刷题界面点击右上角「斩杀」，题目就会收纳到这里" : "请点击右上角「筛选」切换题型或章节范围")
+                    isMasteredScope ? "还没有已掌握的题目" : (isWrongScope ? "错题本已清空" : "暂无符合条件的题目"),
+                    systemImage: isMasteredScope ? "checkmark.seal" : (isWrongScope ? "checkmark.circle" : "doc.text.magnifyingglass"),
+                    description: Text(isMasteredScope
+                                      ? "在刷题界面点击右上角「斩杀」，题目就会收纳到这里"
+                                      : (isWrongScope ? "当前科目没有待复习的错题，后续答错的题目会自动收录到这里" : "请点击右上角「筛选」切换题型或章节范围"))
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background(palette.canvas)
-        .navigationTitle(isMasteredScope ? "已掌握" : "百题斩")
+        .navigationTitle(isMasteredScope ? "已掌握" : (isWrongScope ? "错题本" : "百题斩"))
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if let q = currentQuestion {
@@ -506,6 +510,16 @@ struct SlashPracticeView: View {
                         }
                         .help("移出已掌握，重新放回刷题队列")
                     } else {
+                        if isWrongScope {
+                            Button {
+                                removeCurrentFromWrong(question: q)
+                            } label: {
+                                Label("移出错题", systemImage: "minus.circle")
+                            }
+                            .tint(.orange)
+                            .help("将本题移出错题本（保留在全部题目中，再次答错会自动重新收录）")
+                        }
+
                         Button {
                             slashMasterCurrent(question: q)
                         } label: {
@@ -539,6 +553,15 @@ struct SlashPracticeView: View {
                             .foregroundStyle(store.favorites.contains(q.id) ? Color.orange : Color.secondary)
                     }
                     .help(store.favorites.contains(q.id) ? "取消收藏" : "收藏本题")
+                }
+
+                if isWrongScope && !store.wrongQuestions.isEmpty {
+                    Button(role: .destructive) {
+                        showResetWrongConfirm = true
+                    } label: {
+                        Label("重置错题本", systemImage: "trash")
+                    }
+                    .help("清空当前科目错题本（保留题库与答题统计）")
                 }
 
                 Button {
@@ -586,6 +609,31 @@ struct SlashPracticeView: View {
             }
         }
         .sheet(isPresented: $showSummarySheet) { summarySheet }
+        .alert("确认重置《\(store.activeBank.name)》错题本？", isPresented: $showResetWrongConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("确定重置", role: .destructive) {
+                store.resetWrongBook()
+                rebuildQueue()
+                feedbackIsRight = true
+                feedbackMessage = "已重置错题本"
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.7)) {
+                    feedbackBannerVisible = true
+                }
+                feedbackTask?.cancel()
+                feedbackTask = Task {
+                    try? await Task.sleep(nanoseconds: 1_100_000_000)
+                    if !Task.isCancelled {
+                        await MainActor.run {
+                            withAnimation(.easeOut(duration: 0.22)) {
+                                feedbackBannerVisible = false
+                            }
+                        }
+                    }
+                }
+            }
+        } message: {
+            Text("将把当前 \(store.wrongQuestions.count) 道错题全部移出错题本（保留题库与历史答题次数，后续再次答错会自动重新收录）。")
+        }
     }
 
     // MARK: - Option Card (Native SwiftUI RoundedRectangle)
@@ -1196,6 +1244,17 @@ struct SlashPracticeView: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
+
+            if isWrongScope && !store.wrongQuestions.isEmpty {
+                Button(role: .destructive) {
+                    showFilterPopover = false
+                    showResetWrongConfirm = true
+                } label: {
+                    Label("重置错题本（清空 \(store.wrongQuestions.count) 题）", systemImage: "trash")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
         }
         .padding(20)
         .frame(width: isCompactWidth ? nil : 390)
@@ -1475,6 +1534,46 @@ struct SlashPracticeView: View {
 
         feedbackIsRight = true
         feedbackMessage = "已斩杀 · 收入「已掌握」"
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.7)) {
+            feedbackBannerVisible = true
+        }
+        feedbackTask = Task {
+            try? await Task.sleep(nanoseconds: 1_050_000_000)
+            if !Task.isCancelled {
+                await MainActor.run {
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        feedbackBannerVisible = false
+                    }
+                }
+            }
+        }
+
+        slideForward = true
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+            if let idx = queue.firstIndex(where: { $0.id == q.id }) {
+                queue.remove(at: idx)
+                if currentIndex >= queue.count {
+                    currentIndex = max(0, queue.count - 1)
+                }
+            }
+            freeInputText = ""
+        }
+        if queue.isEmpty {
+            store.clearPracticeCheckpoint(for: scopeKey)
+        } else {
+            saveCheckpoint()
+        }
+        syncNoteForCurrentQuestion()
+    }
+
+    private func removeCurrentFromWrong(question q: Question) {
+        autoNextTask?.cancel()
+        feedbackTask?.cancel()
+        skipNextCountRebuild = true
+        store.removeFromWrong(q.id)
+
+        feedbackIsRight = true
+        feedbackMessage = "已移出错题本"
         withAnimation(.spring(response: 0.28, dampingFraction: 0.7)) {
             feedbackBannerVisible = true
         }

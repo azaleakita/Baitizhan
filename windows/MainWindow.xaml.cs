@@ -20,9 +20,36 @@ public sealed partial class MainWindow : Window
         ConfigureWindowChrome();
 
         App.Store.StateChanged += OnStoreStateChanged;
+        Activated += MainWindow_Activated;
+        Closed += MainWindow_Closed;
+
         ApplyTheme();
         RebuildSidebar();
         NavigateToTag("slash_all");
+
+        if (App.Store.IsCloudSyncConfigured && App.Store.Prefs.CloudAutoSyncEnabled)
+        {
+            App.Store.StartCloudSyncMonitoring();
+            _ = App.Store.SyncWithCloudDriveAsync("launch");
+        }
+    }
+
+    private void MainWindow_Activated(object sender, WindowActivatedEventArgs args)
+    {
+        if (args.WindowActivationState != WindowActivationState.Deactivated)
+        {
+            ApplyTheme();
+            if (App.Store.IsCloudSyncConfigured && App.Store.Prefs.CloudAutoSyncEnabled)
+            {
+                App.Store.StartCloudSyncMonitoring();
+                _ = App.Store.SyncWithCloudDriveAsync("foreground");
+            }
+        }
+    }
+
+    private void MainWindow_Closed(object sender, WindowEventArgs args)
+    {
+        App.Store.StopCloudSyncMonitoring();
     }
 
     private void ConfigureWindowChrome()
@@ -55,7 +82,7 @@ public sealed partial class MainWindow : Window
     public void ApplyTheme()
     {
         var mode = App.Store.Prefs.ThemeMode;
-        RootGrid.RequestedTheme = mode == AppThemeMode.Dark ? ElementTheme.Dark : ElementTheme.Light;
+        RootGrid.RequestedTheme = SurfacePalette.ResolveElementTheme(mode);
         var palette = SurfacePalette.ForMode(mode);
         RootGrid.Background = palette.Canvas;
     }
@@ -84,6 +111,7 @@ public sealed partial class MainWindow : Window
             NavView.MenuItems.Add(MakeNavItem("slash_wrong", "错题本", $"{store.WrongQuestions.Count} 题", "\uE7BA"));
             NavView.MenuItems.Add(MakeNavItem("slash_mastered", "已掌握", $"{store.MasteredQuestions.Count} 题", "\uE73E"));
             NavView.MenuItems.Add(MakeNavItem("slash_fav", "收藏", $"{store.FavoriteQuestions.Count} 题", "\uE734"));
+            NavView.MenuItems.Add(MakeNavItem("notes_board", "笔记", $"{store.NotedQuestions.Count} 条便签", "\uE70B"));
             NavView.MenuItems.Add(MakeNavItem("bank_search", "全册检索", "关键词查找", "\uE721"));
 
             // 3. 分析与管理
@@ -94,7 +122,7 @@ public sealed partial class MainWindow : Window
                 : (store.HasUnreadAiReport ? "有新诊断建议 ✨" : "可视化仪表盘");
             NavView.MenuItems.Add(MakeNavItem("ai_diag", "AI 诊断", aiSub, "\uE945"));
             NavView.MenuItems.Add(MakeNavItem("import_bank", "导入题库", "AI 识别全科", "\uE896"));
-            NavView.MenuItems.Add(MakeNavItem("settings", "设置", "API · 模板 · 科目", "\uE713"));
+            NavView.MenuItems.Add(MakeNavItem("settings", "设置", "云同步 · API · 科目", "\uE713"));
 
             // 更新左下角科目切换按钮
             if (store.Banks.Count == 0)
@@ -105,7 +133,7 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                BankSwitcherIcon.Glyph = store.ActiveBank.Glyph;
+                BankSwitcherIcon.Glyph = store.ActiveBank.DisplayGlyph;
                 BankSwitcherTitle.Text = store.ActiveBank.Name;
                 BankSwitcherSubtitle.Text = $"共 {store.AllQuestions.Count} 题 · 切换题库";
             }
@@ -186,6 +214,10 @@ public sealed partial class MainWindow : Window
         {
             ContentFrame.Navigate(typeof(SlashPage), new SlashScopeArgs($"{store.ActiveBank.Name} · 收藏", "fav", null, false));
         }
+        else if (tag == "notes_board")
+        {
+            ContentFrame.Navigate(typeof(NotesBoardPage));
+        }
         else if (tag == "bank_search")
         {
             ContentFrame.Navigate(typeof(BankSearchPage));
@@ -224,7 +256,7 @@ public sealed partial class MainWindow : Window
             var mi = new MenuFlyoutItem
             {
                 Text = $"{bank.Name}（{bank.QuestionCount} 题）",
-                Icon = new FontIcon { Glyph = isCurrent ? "\uE73E" : bank.Glyph }
+                Icon = new FontIcon { Glyph = isCurrent ? "\uE73E" : bank.DisplayGlyph }
             };
             var capturedId = bank.Id;
             mi.Click += (_, _) =>

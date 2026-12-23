@@ -8,6 +8,81 @@
         <StackPanel MaxWidth="820" HorizontalAlignment="Stretch" Padding="28" Spacing="18">
             <TextBlock Text="设置与全科管理" FontSize="22" FontWeight="SemiBold"/>
 
+            <!-- 跨端云盘同步（兼容 macOS / iPadOS 的 baitizhan_sync_v1.json） -->
+            <Border x:Name="CloudSyncCard" CornerRadius="14" Padding="18" BorderThickness="1">
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <FontIcon x:Name="CloudSyncIcon" Glyph="&#xE753;" FontSize="20" VerticalAlignment="Center"/>
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <TextBlock x:Name="CloudSyncTitleText" Text="尚未绑定跨端同步目录" FontSize="15" FontWeight="SemiBold"/>
+                                <ProgressRing x:Name="CloudSyncSpinner" Width="15" Height="15" IsActive="False" Visibility="Collapsed"/>
+                            </StackPanel>
+                            <TextBlock
+                                x:Name="CloudSyncSubtitleText"
+                                Text="选中 iCloud Drive for Windows / OneDrive 中的同一个文件夹（如 BaitizhanSync）即可与 Mac / iPad 自动双向同步"
+                                FontSize="12.5"
+                                Opacity="0.75"
+                                TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <Border
+                        x:Name="CloudSyncErrorBanner"
+                        Visibility="Collapsed"
+                        CornerRadius="8"
+                        Padding="10,8">
+                        <TextBlock x:Name="CloudSyncErrorText" FontSize="12.5" TextWrapping="Wrap"/>
+                    </Border>
+
+                    <ToggleSwitch
+                        x:Name="CloudAutoSyncToggle"
+                        Visibility="Collapsed"
+                        Header="自动双向同步（启动 / 切回前台 / 外部变更自动拉取，答题与笔记自动推送）"
+                        Toggled="CloudAutoSyncToggle_Toggled"/>
+
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button
+                            x:Name="PickCloudFolderBtn"
+                            Content="选择云盘同步文件夹…"
+                            Style="{StaticResource AccentButtonStyle}"
+                            CornerRadius="8"
+                            Click="PickCloudFolderBtn_Click"/>
+                        <Button
+                            x:Name="SyncNowBtn"
+                            Content="立即双向同步"
+                            Style="{StaticResource AccentButtonStyle}"
+                            CornerRadius="8"
+                            Visibility="Collapsed"
+                            Click="SyncNowBtn_Click"/>
+                        <Button
+                            x:Name="ChangeCloudFolderBtn"
+                            Content="更换目录"
+                            CornerRadius="8"
+                            Visibility="Collapsed"
+                            Click="PickCloudFolderBtn_Click"/>
+                        <Button
+                            x:Name="UnbindCloudFolderBtn"
+                            Content="断开同步"
+                            CornerRadius="8"
+                            Visibility="Collapsed"
+                            Click="UnbindCloudFolderBtn_Click"/>
+                    </StackPanel>
+
+                    <TextBlock
+                        x:Name="CloudSyncHintText"
+                        Text="同步范围：全部科目题库、刷题记录、错题本、已掌握、收藏夹、每题便签笔记、AI 诊断报告与刷题断点。API Key 仅保留在本机，不会上传。"
+                        FontSize="11.5"
+                        Opacity="0.68"
+                        TextWrapping="Wrap"/>
+                </StackPanel>
+            </Border>
+
             <!-- 全科题库管理 -->
             <Border x:Name="BanksCard" CornerRadius="14" Padding="18" BorderThickness="1">
                 <StackPanel Spacing="12">
@@ -24,13 +99,15 @@
                 <StackPanel Spacing="14">
                     <TextBlock Text="外观与刷题偏好" FontSize="15.5" FontWeight="SemiBold"/>
                     <Grid>
-                        <TextBlock Text="背景主题（深色 / 浅色 / 护眼米色）" VerticalAlignment="Center"/>
+                        <TextBlock Text="背景主题（跟随系统 / 深色 / 浅色 / 护眼米色）" VerticalAlignment="Center"/>
                         <ComboBox x:Name="ThemeCombo" Width="180" HorizontalAlignment="Right" SelectionChanged="ThemeCombo_SelectionChanged">
+                            <ComboBoxItem Content="跟随系统"/>
                             <ComboBoxItem Content="深色"/>
                             <ComboBoxItem Content="浅色"/>
                             <ComboBoxItem Content="护眼米色"/>
                         </ComboBox>
                     </Grid>
+                    <ToggleSwitch x:Name="AllShortAnswerToggle" Header="全简答题模式（将单选题 / 多选题转为简答题，以正确选项文本作为标准答案）" Toggled="AllShortAnswerToggle_Toggled"/>
                     <ToggleSwitch x:Name="AutoNextToggle" Header="答对后自动切下一题" Toggled="AutoNextToggle_Toggled"/>
                     <Slider x:Name="DelaySlider" Header="答对后停留时间" Minimum="0.5" Maximum="5.0" StepFrequency="0.5" ValueChanged="DelaySlider_ValueChanged"/>
                 </StackPanel>
@@ -77,8 +154,11 @@
                 </StackPanel>
             </Border>
 
-            <!-- 清空当前科目记录 -->
-            <Button x:Name="ClearHistoryBtn" Content="清空当前科目本机刷题记录" HorizontalAlignment="Right" Click="ClearHistoryBtn_Click"/>
+            <!-- 重置错题本 & 清空当前科目记录 -->
+            <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+                <Button x:Name="ResetWrongBookBtn" Content="重置当前科目错题本" Click="ResetWrongBookBtn_Click"/>
+                <Button x:Name="ClearHistoryBtn" Content="清空当前科目本机刷题记录" Click="ClearHistoryBtn_Click"/>
+            </StackPanel>
         </StackPanel>
     </ScrollViewer>
 </Page>

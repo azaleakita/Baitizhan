@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
 using AIExamSlash.Models;
 using AIExamSlash.Services;
 
@@ -12,7 +14,75 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         this.InitializeComponent();
-        Loaded += (_, _) => LoadFromStore();
+        Loaded += (_, _) =>
+        {
+            App.Store.StateChanged += OnStoreChanged;
+            LoadFromStore();
+        };
+        Unloaded += (_, _) =>
+        {
+            App.Store.StateChanged -= OnStoreChanged;
+        };
+    }
+
+    private void OnStoreChanged()
+    {
+        DispatcherQueue.TryEnqueue(RefreshCloudSyncSection);
+    }
+
+    private void RefreshCloudSyncSection()
+    {
+        var store = App.Store;
+        var pal = SurfacePalette.ForMode(store.Prefs.ThemeMode);
+        var configured = store.IsCloudSyncConfigured;
+
+        CloudSyncIcon.Foreground = configured ? pal.Accent : pal.TextSecondary;
+        CloudSyncTitleText.Text = configured
+            ? $"已绑定同步目录：{store.Prefs.CloudSyncFolderName}"
+            : "跨端云盘同步（iCloud Drive / OneDrive ↔ Mac / iPad）";
+
+        if (configured)
+        {
+            CloudSyncSubtitleText.Text = string.IsNullOrWhiteSpace(store.CloudSyncStatus)
+                ? store.Prefs.CloudSyncFolderPath
+                : store.CloudSyncStatus;
+        }
+        else
+        {
+            var detected = CloudDriveSyncService.DetectDefaultICloudDriveFolder();
+            CloudSyncSubtitleText.Text = detected is not null
+                ? $"检测到本机云盘目录（{detected}），点击下方按钮选中与 Mac / iPad 相同的同步子文件夹即可自动互通。"
+                : "在 Windows（iCloud Drive / OneDrive）、Mac 与 iPad 上分别选中同一个同步文件夹（如 BaitizhanSync）即可自动双向同步。";
+        }
+
+        CloudSyncSpinner.IsActive = store.IsCloudSyncing;
+        CloudSyncSpinner.Visibility = store.IsCloudSyncing ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!string.IsNullOrWhiteSpace(store.CloudSyncError))
+        {
+            CloudSyncErrorBanner.Visibility = Visibility.Visible;
+            CloudSyncErrorBanner.Background = pal.WrongFill;
+            CloudSyncErrorText.Text = store.CloudSyncError;
+            CloudSyncErrorText.Foreground = pal.RedText;
+        }
+        else
+        {
+            CloudSyncErrorBanner.Visibility = Visibility.Collapsed;
+        }
+
+        _loading = true;
+        CloudAutoSyncToggle.Visibility = configured ? Visibility.Visible : Visibility.Collapsed;
+        CloudAutoSyncToggle.IsOn = store.Prefs.CloudAutoSyncEnabled;
+        _loading = false;
+
+        PickCloudFolderBtn.Visibility = configured ? Visibility.Collapsed : Visibility.Visible;
+        SyncNowBtn.Visibility = configured ? Visibility.Visible : Visibility.Collapsed;
+        SyncNowBtn.Content = store.IsCloudSyncing ? "同步中…" : "立即双向同步";
+        SyncNowBtn.IsEnabled = !store.IsCloudSyncing;
+        ChangeCloudFolderBtn.Visibility = configured ? Visibility.Visible : Visibility.Collapsed;
+        ChangeCloudFolderBtn.IsEnabled = !store.IsCloudSyncing;
+        UnbindCloudFolderBtn.Visibility = configured ? Visibility.Visible : Visibility.Collapsed;
+        UnbindCloudFolderBtn.IsEnabled = !store.IsCloudSyncing;
     }
 
     private void LoadFromStore()
@@ -23,18 +93,22 @@ public sealed partial class SettingsPage : Page
             var store = App.Store;
             var pal = SurfacePalette.ForMode(store.Prefs.ThemeMode);
             PageRoot.Background = pal.Canvas;
-            foreach (var c in new[] { BanksCard, AppearanceCard, ApiCard, SkillCard })
+            foreach (var c in new[] { CloudSyncCard, BanksCard, AppearanceCard, ApiCard, SkillCard })
             {
                 c.Background = pal.CardFill;
                 c.BorderBrush = pal.CardBorder;
             }
 
+            RefreshCloudSyncSection();
+
             ThemeCombo.SelectedIndex = store.Prefs.ThemeMode switch
             {
-                AppThemeMode.Dark => 0,
-                AppThemeMode.Light => 1,
-                _ => 2
+                AppThemeMode.System => 0,
+                AppThemeMode.Dark => 1,
+                AppThemeMode.Light => 2,
+                _ => 3
             };
+            AllShortAnswerToggle.IsOn = store.Prefs.AllShortAnswerMode;
             AutoNextToggle.IsOn = store.Prefs.AutoNext;
             DelaySlider.Value = store.Prefs.DelaySeconds;
             DelaySlider.Header = $"答对后停留时间（{store.Prefs.DelaySeconds:0.0} 秒）";
@@ -47,6 +121,8 @@ public sealed partial class SettingsPage : Page
             SkillTemplateBox.Text = store.Prefs.SystemPrompt;
             RenderedPromptExpander.Header = $"预览当前科目《{store.ActiveBank.Name}》变量填充后的最终系统提示词";
             RenderedPromptText.Text = store.RenderedSystemPrompt;
+            ResetWrongBookBtn.Content = $"重置《{store.ActiveBank.Name}》错题本（{store.WrongQuestions.Count} 题）";
+            ResetWrongBookBtn.IsEnabled = store.WrongQuestions.Count > 0;
             ClearHistoryBtn.Content = $"清空《{store.ActiveBank.Name}》本机刷题记录";
 
             // 快捷预设按钮
@@ -81,7 +157,7 @@ public sealed partial class SettingsPage : Page
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-                    row.Children.Add(new FontIcon { Glyph = bank.Glyph, FontSize = 16, Foreground = isCurrent ? pal.Accent : pal.TextSecondary, VerticalAlignment = VerticalAlignment.Center });
+                    row.Children.Add(new FontIcon { Glyph = bank.DisplayGlyph, FontSize = 16, Foreground = isCurrent ? pal.Accent : pal.TextSecondary, VerticalAlignment = VerticalAlignment.Center });
 
                     var info = new StackPanel { Spacing = 2 };
                     info.Children.Add(new TextBlock
@@ -118,7 +194,7 @@ public sealed partial class SettingsPage : Page
                             {
                                 XamlRoot = this.XamlRoot,
                                 Title = $"确认删除科目《{bank.Name}》？",
-                                Content = "删除后该科目的题库与刷题记录将从本机移除，无法恢复。",
+                                Content = "删除后该科目的题库与刷题记录将从本机移除（开启云同步时也会同步删除）。",
                                 PrimaryButtonText = "删除科目",
                                 CloseButtonText = "取消"
                             };
@@ -148,6 +224,46 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private async void PickCloudFolderBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new FolderPicker
+        {
+            SuggestedStartLocation = PickerLocationId.DocumentsLibrary
+        };
+        picker.FileTypeFilter.Add("*");
+
+        if (App.MainWindowInstance is not null)
+        {
+            var hwnd = WindowNative.GetWindowHandle(App.MainWindowInstance);
+            InitializeWithWindow.Initialize(picker, hwnd);
+        }
+
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is null) return;
+        App.Store.BindCloudSyncFolder(folder.Path);
+        LoadFromStore();
+    }
+
+    private void SyncNowBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _ = App.Store.SyncWithCloudDriveAsync("manual");
+    }
+
+    private void UnbindCloudFolderBtn_Click(object sender, RoutedEventArgs e)
+    {
+        App.Store.UnbindCloudSyncFolder();
+        LoadFromStore();
+    }
+
+    private void CloudAutoSyncToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        App.Store.Prefs.CloudAutoSyncEnabled = CloudAutoSyncToggle.IsOn;
+        App.Store.SavePrefs();
+        if (CloudAutoSyncToggle.IsOn) App.Store.StartCloudSyncMonitoring();
+        else App.Store.StopCloudSyncMonitoring();
+    }
+
     private void GoImportBtn_Click(object sender, RoutedEventArgs e) => App.MainWindowInstance?.NavigateToTag("import_bank");
 
     private void ThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -155,12 +271,20 @@ public sealed partial class SettingsPage : Page
         if (_loading) return;
         App.Store.Prefs.ThemeMode = ThemeCombo.SelectedIndex switch
         {
-            0 => AppThemeMode.Dark,
-            1 => AppThemeMode.Light,
+            0 => AppThemeMode.System,
+            1 => AppThemeMode.Dark,
+            2 => AppThemeMode.Light,
             _ => AppThemeMode.Beige
         };
         App.Store.SavePrefs();
         LoadFromStore();
+    }
+
+    private void AllShortAnswerToggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        App.Store.Prefs.AllShortAnswerMode = AllShortAnswerToggle.IsOn;
+        App.Store.SavePrefs();
     }
 
     private void AutoNextToggle_Toggled(object sender, RoutedEventArgs e)
@@ -238,13 +362,33 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private async void ResetWrongBookBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var count = App.Store.WrongQuestions.Count;
+        if (count == 0) return;
+
+        var dlg = new ContentDialog
+        {
+            XamlRoot = this.XamlRoot,
+            Title = $"确认重置《{App.Store.ActiveBank.Name}》错题本？",
+            Content = $"将把当前 {count} 道错题全部移出错题本（保留题库与历史答题次数，后续再次答错会自动重新收录）。",
+            PrimaryButtonText = "确定重置",
+            CloseButtonText = "取消"
+        };
+        if (await dlg.ShowAsync() == ContentDialogResult.Primary)
+        {
+            App.Store.ResetWrongBook();
+            LoadFromStore();
+        }
+    }
+
     private async void ClearHistoryBtn_Click(object sender, RoutedEventArgs e)
     {
         var dlg = new ContentDialog
         {
             XamlRoot = this.XamlRoot,
             Title = $"确认清空《{App.Store.ActiveBank.Name}》刷题记录？",
-            Content = "仅清空当前科目的答题记录、已掌握标记与 AI 诊断缓存，不会删除题库本身。",
+            Content = "仅清空当前科目的答题记录、已掌握标记与 AI 诊断缓存（保留个人笔记与题库本身）。",
             PrimaryButtonText = "确定清空",
             CloseButtonText = "取消"
         };

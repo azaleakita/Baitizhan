@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using AIExamSlash.Models;
+using AIExamSlash.Services;
 
 namespace AIExamSlash.Pages;
 
@@ -53,7 +54,8 @@ public sealed partial class BankSearchPage : Page
             if (onlyWrong && !store.IsWrongOrKey(q)) return false;
             if (!string.IsNullOrEmpty(kw))
             {
-                var hay = $"{q.Stem} {q.Answer} {q.Explanation} {q.KnowledgePoint} {q.Source} {q.ChapterLabel}".ToLowerInvariant();
+                var note = store.GetNote(q.Id);
+                var hay = $"{q.Stem} {q.Answer} {q.Explanation} {q.KnowledgePoint} {q.Source} {q.ChapterLabel} {note}".ToLowerInvariant();
                 if (!hay.Contains(kw)) return false;
             }
             return true;
@@ -92,7 +94,18 @@ public sealed partial class BankSearchPage : Page
             if (store.BankState.Mastered.Contains(q.Id))
                 right.Children.Add(new TextBlock { Text = "已掌握", FontSize = 11.5, Foreground = pal.GreenText, VerticalAlignment = VerticalAlignment.Center });
             else if (store.IsWrongOrKey(q))
+            {
                 right.Children.Add(new TextBlock { Text = "错题/重点", FontSize = 11.5, Foreground = pal.OrangeText, VerticalAlignment = VerticalAlignment.Center });
+                var removeWrongBtn = new Button
+                {
+                    Content = "移出错题",
+                    FontSize = 11,
+                    Padding = new Thickness(7, 2, 7, 2)
+                };
+                var rqId = q.Id;
+                removeWrongBtn.Click += (_, _) => { store.RemoveFromWrong(rqId); RenderResults(); };
+                right.Children.Add(removeWrongBtn);
+            }
 
             var isFav = store.BankState.Favorites.Contains(q.Id);
             var favBtn = new Button
@@ -108,7 +121,7 @@ public sealed partial class BankSearchPage : Page
 
             stack.Children.Add(new TextBlock
             {
-                Text = q.Stem,
+                Text = MathTextFormatter.Format(q.Stem),
                 FontSize = 15.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = pal.TextPrimary,
@@ -124,7 +137,7 @@ public sealed partial class BankSearchPage : Page
                     var isRight = q.Type == "多选题" ? q.Answer.Contains(opt.Key) : opt.Key == q.Answer;
                     optStack.Children.Add(new TextBlock
                     {
-                        Text = q.Type == "判断题" ? opt.Text : $"{opt.Key}. {opt.Text}",
+                        Text = q.Type == "判断题" ? opt.Text : $"{opt.Key}. {MathTextFormatter.Format(opt.Text)}",
                         FontSize = 13.5,
                         Foreground = isRight ? pal.GreenText : pal.TextSecondary,
                         TextWrapping = TextWrapping.Wrap
@@ -143,11 +156,32 @@ public sealed partial class BankSearchPage : Page
                     Spacing = 4,
                     Children =
                     {
-                        new TextBlock { Text = $"正确答案：{q.Answer}", FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = pal.Accent },
-                        new TextBlock { Text = q.Explanation, FontSize = 13, Foreground = pal.TextSecondary, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }
+                        new TextBlock { Text = $"正确答案：{MathTextFormatter.Format(q.Answer)}", FontSize = 13.5, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, Foreground = pal.Accent },
+                        new TextBlock { Text = MathTextFormatter.Format(q.Explanation), FontSize = 13, Foreground = pal.TextSecondary, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true }
                     }
                 }
             });
+
+            var qNote = store.GetNote(q.Id);
+            if (!string.IsNullOrWhiteSpace(qNote))
+            {
+                stack.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(12, 8, 12, 8),
+                    Background = pal.NoteFill,
+                    BorderBrush = pal.NoteBorder,
+                    BorderThickness = new Thickness(1),
+                    Child = new TextBlock
+                    {
+                        Text = $"📝 笔记：{MathTextFormatter.Format(qNote)}",
+                        FontSize = 13,
+                        Foreground = pal.TextPrimary,
+                        TextWrapping = TextWrapping.Wrap,
+                        IsTextSelectionEnabled = true
+                    }
+                });
+            }
 
             ResultsPanel.Children.Add(new Border
             {

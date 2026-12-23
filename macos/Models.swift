@@ -312,6 +312,7 @@ final class ExamStore: ObservableObject {
     @Published var history: [Int: StudyRecord] = [:]
     @Published var favorites: Set<Int> = []
     @Published var mastered: Set<Int> = []
+    @Published var removedFromWrong: Set<Int> = []
     @Published var notes: [Int: String] = [:]
 
     // 刷题偏好
@@ -626,6 +627,7 @@ final class ExamStore: ObservableObject {
             history = [:]
             favorites = []
             mastered = []
+            removedFromWrong = []
             notes = [:]
             lastAiReport = ""
             lastAiTime = ""
@@ -700,6 +702,13 @@ final class ExamStore: ObservableObject {
             mastered = Set(arr)
         } else {
             mastered = []
+        }
+
+        let removedWrongKey = "mac_removed_wrong_\(bankId)"
+        if let arr = ud.array(forKey: removedWrongKey) as? [Int] {
+            removedFromWrong = Set(arr)
+        } else {
+            removedFromWrong = []
         }
 
         let notesKey = "mac_notes_\(bankId)"
@@ -1059,6 +1068,7 @@ final class ExamStore: ObservableObject {
         ud.removeObject(forKey: "mac_history_\(bankId)")
         ud.removeObject(forKey: "mac_favorites_\(bankId)")
         ud.removeObject(forKey: "mac_mastered_\(bankId)")
+        ud.removeObject(forKey: "mac_removed_wrong_\(bankId)")
         ud.removeObject(forKey: "mac_notes_\(bankId)")
         ud.removeObject(forKey: "mac_report_\(bankId)")
         ud.removeObject(forKey: "mac_report_time_\(bankId)")
@@ -1079,8 +1089,37 @@ final class ExamStore: ObservableObject {
     // MARK: - Study Actions
 
     func isWrongOrKey(_ q: Question) -> Bool {
+        if removedFromWrong.contains(q.id) { return false }
         if q.isKey { return true }
         return (history[q.id]?.wrongs ?? 0) > 0
+    }
+
+    func loadRemovedFromWrong(forBankId bankId: String) -> Set<Int> {
+        if bankId == activeBankId { return removedFromWrong }
+        let arr = (UserDefaults.standard.array(forKey: "mac_removed_wrong_\(bankId)") as? [Int]) ?? []
+        return Set(arr)
+    }
+
+    /// 将单道错题移出错题本（保留题库与历史统计，后续再次答错时会自动重新收录）
+    func removeFromWrong(_ qid: Int) {
+        guard !activeBankId.isEmpty else { return }
+        removedFromWrong.insert(qid)
+        UserDefaults.standard.set(Array(removedFromWrong), forKey: "mac_removed_wrong_\(activeBankId)")
+        touchBankUpdated(activeBankId)
+    }
+
+    /// 重置当前科目的错题本（将当前全部错题/重点移出错题本，保留题库与历史答题次数）
+    func resetWrongBook() {
+        guard !activeBankId.isEmpty else { return }
+        let targetIds = allQuestions
+            .filter { $0.isKey || (history[$0.id]?.wrongs ?? 0) > 0 }
+            .map(\.id)
+        for id in targetIds {
+            removedFromWrong.insert(id)
+        }
+        UserDefaults.standard.set(Array(removedFromWrong), forKey: "mac_removed_wrong_\(activeBankId)")
+        clearPracticeCheckpoint(for: "\(activeBankId)|\(activeBank.name) · 错题本")
+        touchBankUpdated(activeBankId)
     }
 
     var notedQuestions: [Question] {
@@ -1143,6 +1182,9 @@ final class ExamStore: ObservableObject {
             rec.wrongs += 1
             rec.lastWrongChoice = chosen
             wrongsSinceLastAi += 1
+            if removedFromWrong.remove(question.id) != nil {
+                UserDefaults.standard.set(Array(removedFromWrong), forKey: "mac_removed_wrong_\(activeBankId)")
+            }
         }
         history[question.id] = rec
         if let data = try? JSONEncoder().encode(history) {
@@ -1249,6 +1291,7 @@ final class ExamStore: ObservableObject {
     func clearHistory() {
         history = [:]
         mastered = []
+        removedFromWrong = []
         lastAiReport = ""
         lastAiTime = ""
         singleMistakeCache = [:]
@@ -1257,6 +1300,7 @@ final class ExamStore: ObservableObject {
         let ud = UserDefaults.standard
         ud.removeObject(forKey: "mac_history_\(activeBankId)")
         ud.removeObject(forKey: "mac_mastered_\(activeBankId)")
+        ud.removeObject(forKey: "mac_removed_wrong_\(activeBankId)")
         ud.removeObject(forKey: "mac_report_\(activeBankId)")
         ud.removeObject(forKey: "mac_report_time_\(activeBankId)")
         if activeBankId == CourseBank.builtInAiIntro.id {

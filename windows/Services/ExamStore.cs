@@ -12,6 +12,7 @@ public sealed class ExamStore
     };
 
     public event Action? StateChanged;
+    public event Action? CloudSyncApplied;
 
     public AppPreferences Prefs { get; private set; } = new();
     public List<CourseBank> Banks { get; private set; } = new();
@@ -24,6 +25,22 @@ public sealed class ExamStore
     public int WrongsSinceLastAi { get; private set; }
     public Dictionary<int, string> SingleMistakeCache { get; } = new();
     public Dictionary<int, List<CoachMessage>> QuestionChats { get; } = new();
+
+    // 跨端云盘同步运行态
+    public bool IsCloudSyncing { get; private set; }
+    public string CloudSyncStatus { get; private set; } = "";
+    public string CloudSyncError { get; private set; } = "";
+    public bool IsCloudSyncConfigured => !string.IsNullOrWhiteSpace(Prefs.CloudSyncFolderPath);
+
+    private Dictionary<string, PracticeCheckpoint> _checkpoints = new();
+    private Dictionary<string, double> _deletedBanks = new();
+    private FileSystemWatcher? _cloudWatcher;
+    private CancellationTokenSource? _cloudPollCts;
+    private CancellationTokenSource? _cloudDebounceCts;
+    private DateTime? _lastObservedCloudWriteUtc;
+    private DateTime _lastSelfWriteUtc = DateTime.MinValue;
+    private bool _pendingCloudResync;
+    private bool _isApplyingCloudSync;
 
     private string DataDir
     {
@@ -43,6 +60,8 @@ public sealed class ExamStore
 
     private string PrefsPath => Path.Combine(DataDir, "prefs.json");
     private string BanksPath => Path.Combine(DataDir, "banks.json");
+    private string CheckpointsPath => Path.Combine(DataDir, "practice_checkpoints.json");
+    private string DeletedBanksPath => Path.Combine(DataDir, "deleted_banks.json");
     private string BankQuestionsPath(string bankId) => Path.Combine(DataDir, $"bank_{bankId}.json");
     private string BankStatePath(string bankId) => Path.Combine(DataDir, $"state_{bankId}.json");
 
@@ -109,16 +128,23 @@ public sealed class ExamStore
     public IReadOnlyList<Question> FavoriteQuestions =>
         AllQuestions.Where(q => BankState.Favorites.Contains(q.Id)).ToList();
 
+    public IReadOnlyList<Question> NotedQuestions =>
+        AllQuestions.Where(q => HasNote(q.Id)).ToList();
+
     public int TotalAttempts => BankState.History.Values.Sum(r => r.Attempts);
 
     public ExamStore()
     {
         LoadPrefs();
+        LoadCheckpoints();
+        LoadDeletedBanks();
         LoadBanksCatalog();
         SelectBank(Prefs.ActiveBankId);
     }
 
     public void NotifyChanged() => StateChanged?.Invoke();
+
+    private static double UnixNow() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
 
     private void LoadPrefs()
     {
@@ -137,10 +163,73 @@ public sealed class ExamStore
         }
     }
 
-    public void SavePrefs()
+    public void SavePrefs(bool notify = true)
     {
         try { File.WriteAllText(PrefsPath, JsonSerializer.Serialize(Prefs, JsonOpts)); } catch { }
-        NotifyChanged();
+        if (notify) NotifyChanged();
+    }
+
+    private void LoadCheckpoints()
+    {
+        if (File.Exists(CheckpointsPath))
+        {
+            try
+            {
+                _checkpoints = JsonSerializer.Deserialize<Dictionary<string, PracticeCheckpoint>>(File.ReadAllText(CheckpointsPath), JsonOpts) ?? new();
+            }
+            catch { _checkpoints = new(); }
+        }
+    }
+
+    private void SaveCheckpointsToDisk()
+    {
+        try { File.WriteAllText(CheckpointsPath, JsonSerializer.Serialize(_checkpoints, JsonOpts)); } catch { }
+    }
+
+    public PracticeCheckpoint? GetPracticeCheckpoint(string scopeKey) =>
+        _checkpoints.TryGetValue(scopeKey, out var cp) ? cp : null;
+
+    public void SavePracticeCheckpoint(string scopeKey, PracticeCheckpoint cp)
+    {
+        cp.UpdatedAt = UnixNow();
+        _checkpoints[scopeKey] = cp;
+        SaveCheckpointsToDisk();
+        ScheduleCloudSyncPush();
+    }
+
+    public void ClearPracticeCheckpoint(string scopeKey)
+    {
+        if (_checkpoints.Remove(scopeKey))
+        {
+            SaveCheckpointsToDisk();
+            ScheduleCloudSyncPush();
+        }
+    }
+
+    private void RemovePracticeCheckpointsForBank(string bankId)
+    {
+        var prefix = $"{bankId}|";
+        var keys = _checkpoints.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+        if (keys.Count == 0) return;
+        foreach (var k in keys) _checkpoints.Remove(k);
+        SaveCheckpointsToDisk();
+    }
+
+    private void LoadDeletedBanks()
+    {
+        if (File.Exists(DeletedBanksPath))
+        {
+            try
+            {
+                _deletedBanks = JsonSerializer.Deserialize<Dictionary<string, double>>(File.ReadAllText(DeletedBanksPath), JsonOpts) ?? new();
+            }
+            catch { _deletedBanks = new(); }
+        }
+    }
+
+    private void SaveDeletedBanks()
+    {
+        try { File.WriteAllText(DeletedBanksPath, JsonSerializer.Serialize(_deletedBanks, JsonOpts)); } catch { }
     }
 
     private void LoadBanksCatalog()
@@ -167,10 +256,12 @@ public sealed class ExamStore
         try { File.WriteAllText(BanksPath, JsonSerializer.Serialize(Banks, JsonOpts)); } catch { }
     }
 
-    private void SaveCurrentBankState()
+    private void SaveCurrentBankState(bool touchTimestamp = true)
     {
         if (string.IsNullOrEmpty(Prefs.ActiveBankId)) return;
+        if (touchTimestamp) BankState.UpdatedAt = UnixNow();
         try { File.WriteAllText(BankStatePath(Prefs.ActiveBankId), JsonSerializer.Serialize(BankState, JsonOpts)); } catch { }
+        if (touchTimestamp) ScheduleCloudSyncPush();
     }
 
     public void SelectBank(string bankId)
@@ -194,7 +285,7 @@ public sealed class ExamStore
         var targetId = Banks.Any(b => b.Id == bankId) ? bankId : CourseBank.BuiltInAiIntro.Id;
 #endif
         Prefs.ActiveBankId = targetId;
-        SavePrefs();
+        SavePrefs(notify: false);
 
         AllQuestions = LoadQuestionsForBank(targetId);
         var bankMeta = Banks.FirstOrDefault(b => b.Id == targetId);
@@ -205,6 +296,8 @@ public sealed class ExamStore
         }
 
         BankState = LoadStateForBank(targetId);
+        BankState.Notes ??= new Dictionary<int, string>();
+        BankState.RemovedFromWrong ??= new HashSet<int>();
         SingleMistakeCache.Clear();
         QuestionChats.Clear();
         WrongsSinceLastAi = 0;
@@ -213,7 +306,7 @@ public sealed class ExamStore
         NotifyChanged();
     }
 
-    private List<Question> LoadQuestionsForBank(string bankId)
+    public List<Question> LoadQuestionsForBank(string bankId)
     {
         var customPath = BankQuestionsPath(bankId);
         if (File.Exists(customPath))
@@ -247,7 +340,10 @@ public sealed class ExamStore
         {
             try
             {
-                return JsonSerializer.Deserialize<PerBankState>(File.ReadAllText(path), JsonOpts) ?? new();
+                var st = JsonSerializer.Deserialize<PerBankState>(File.ReadAllText(path), JsonOpts) ?? new();
+                st.Notes ??= new Dictionary<int, string>();
+                st.RemovedFromWrong ??= new HashSet<int>();
+                return st;
             }
             catch { }
         }
@@ -260,8 +356,15 @@ public sealed class ExamStore
         File.WriteAllText(BankQuestionsPath(bank.Id), JsonSerializer.Serialize(questions, JsonOpts));
         Banks.Add(bank);
         SaveBanksCatalog();
+        if (_deletedBanks.Remove(bank.Id)) SaveDeletedBanks();
+
+        var st = LoadStateForBank(bank.Id);
+        st.UpdatedAt = UnixNow();
+        try { File.WriteAllText(BankStatePath(bank.Id), JsonSerializer.Serialize(st, JsonOpts)); } catch { }
+
         if (switchToIt) SelectBank(bank.Id);
         else NotifyChanged();
+        ScheduleCloudSyncPush();
     }
 
     public void AppendQuestions(string bankId, List<Question> newQuestions)
@@ -287,7 +390,18 @@ public sealed class ExamStore
             meta.QuestionCount = existing.Count;
             SaveBanksCatalog();
         }
-        if (Prefs.ActiveBankId == bankId) AllQuestions = existing;
+        if (Prefs.ActiveBankId == bankId)
+        {
+            AllQuestions = existing;
+            SaveCurrentBankState(touchTimestamp: true);
+        }
+        else
+        {
+            var st = LoadStateForBank(bankId);
+            st.UpdatedAt = UnixNow();
+            try { File.WriteAllText(BankStatePath(bankId), JsonSerializer.Serialize(st, JsonOpts)); } catch { }
+            ScheduleCloudSyncPush();
+        }
         NotifyChanged();
     }
 
@@ -299,6 +413,9 @@ public sealed class ExamStore
         SaveBanksCatalog();
         try { File.Delete(BankQuestionsPath(bankId)); } catch { }
         try { File.Delete(BankStatePath(bankId)); } catch { }
+        RemovePracticeCheckpointsForBank(bankId);
+        _deletedBanks[bankId] = UnixNow();
+        SaveDeletedBanks();
 
         if (Prefs.ActiveBankId == bankId)
         {
@@ -309,32 +426,85 @@ public sealed class ExamStore
 #endif
         }
         else NotifyChanged();
+        ScheduleCloudSyncPush();
     }
 
-    public bool IsWrongOrKey(Question q) =>
-        q.IsKey || (BankState.History.TryGetValue(q.Id, out var r) && r.Wrongs > 0);
+    public bool IsWrongOrKey(Question q)
+    {
+        if (BankState.RemovedFromWrong.Contains(q.Id)) return false;
+        return q.IsKey || (BankState.History.TryGetValue(q.Id, out var r) && r.Wrongs > 0);
+    }
+
+    /// <summary>将单道错题移出错题本（保留题库与历史答题次数，再次答错会自动重新收录）</summary>
+    public void RemoveFromWrong(int qid)
+    {
+        if (string.IsNullOrEmpty(Prefs.ActiveBankId)) return;
+        BankState.RemovedFromWrong.Add(qid);
+        SaveCurrentBankState(touchTimestamp: true);
+        NotifyChanged();
+    }
+
+    /// <summary>重置当前科目的错题本（将当前全部错题移出错题本，保留题库与历史答题统计）</summary>
+    public void ResetWrongBook()
+    {
+        if (string.IsNullOrEmpty(Prefs.ActiveBankId)) return;
+        foreach (var q in AllQuestions)
+        {
+            if (q.IsKey || (BankState.History.TryGetValue(q.Id, out var r) && r.Wrongs > 0))
+                BankState.RemovedFromWrong.Add(q.Id);
+        }
+        ClearPracticeCheckpoint($"{Prefs.ActiveBankId}|{ActiveBank.Name} · 错题本");
+        SaveCurrentBankState(touchTimestamp: true);
+        NotifyChanged();
+    }
 
     public int RemainingCountForChapter(string chId) =>
         ActivePracticeQuestions.Count(q => q.ChapterId == chId);
 
+    // MARK: - Per-Question Notes
+
+    public string GetNote(int qid) =>
+        BankState.Notes.TryGetValue(qid, out var text) ? text : "";
+
+    public bool HasNote(int qid) =>
+        BankState.Notes.TryGetValue(qid, out var text) && !string.IsNullOrWhiteSpace(text);
+
+    public void SaveNote(int qid, string text)
+    {
+        var trimmed = (text ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            if (!BankState.Notes.Remove(qid)) return;
+        }
+        else
+        {
+            if (BankState.Notes.TryGetValue(qid, out var old) && old == text) return;
+            BankState.Notes[qid] = text;
+        }
+        SaveCurrentBankState(touchTimestamp: true);
+        NotifyChanged();
+    }
+
+    // MARK: - Study Actions
+
     public void ToggleFavorite(int qid)
     {
         if (!BankState.Favorites.Add(qid)) BankState.Favorites.Remove(qid);
-        SaveCurrentBankState();
+        SaveCurrentBankState(touchTimestamp: true);
         NotifyChanged();
     }
 
     public void MarkMastered(int qid)
     {
         BankState.Mastered.Add(qid);
-        SaveCurrentBankState();
+        SaveCurrentBankState(touchTimestamp: true);
         NotifyChanged();
     }
 
     public void UnmarkMastered(int qid)
     {
         BankState.Mastered.Remove(qid);
-        SaveCurrentBankState();
+        SaveCurrentBankState(touchTimestamp: true);
         NotifyChanged();
     }
 
@@ -351,8 +521,9 @@ public sealed class ExamStore
             rec.Wrongs++;
             rec.LastWrongChoice = chosen;
             WrongsSinceLastAi++;
+            BankState.RemovedFromWrong.Remove(q.Id);
         }
-        SaveCurrentBankState();
+        SaveCurrentBankState(touchTimestamp: true);
         NotifyChanged();
 
         if (!isRight && Prefs.AiProactiveEnabled && HasValidApiKey && WrongsSinceLastAi >= 3 && !IsAutoDiagnosing)
@@ -363,14 +534,296 @@ public sealed class ExamStore
 
     public void ClearCurrentBankHistory()
     {
-        BankState = new PerBankState();
+        var preservedNotes = new Dictionary<int, string>(BankState.Notes);
+        var now = UnixNow();
+        BankState = new PerBankState
+        {
+            Notes = preservedNotes,
+            UpdatedAt = now,
+            ClearedAt = now
+        };
         SingleMistakeCache.Clear();
         QuestionChats.Clear();
         WrongsSinceLastAi = 0;
         HasUnreadAiReport = false;
-        SaveCurrentBankState();
+        RemovePracticeCheckpointsForBank(Prefs.ActiveBankId);
+        SaveCurrentBankState(touchTimestamp: false);
+        ScheduleCloudSyncPush();
         NotifyChanged();
     }
+
+    // MARK: - Cloud Drive Bidirectional Sync (iCloud Drive / OneDrive / Shared Folder)
+
+    public void BindCloudSyncFolder(string folderPath)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath))
+        {
+            CloudSyncError = "选中的同步目录不存在。";
+            NotifyChanged();
+            return;
+        }
+        Prefs.CloudSyncFolderPath = folderPath;
+        Prefs.CloudSyncFolderName = Path.GetFileName(folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrWhiteSpace(Prefs.CloudSyncFolderName)) Prefs.CloudSyncFolderName = folderPath;
+        SavePrefs(notify: false);
+
+        CloudSyncError = "";
+        _lastObservedCloudWriteUtc = null;
+        CloudSyncStatus = $"已绑定目录「{Prefs.CloudSyncFolderName}」，正在首次双向同步…";
+        NotifyChanged();
+
+        StartCloudSyncMonitoring();
+        _ = SyncWithCloudDriveAsync("bind");
+    }
+
+    public void UnbindCloudSyncFolder()
+    {
+        StopCloudSyncMonitoring();
+        _cloudDebounceCts?.Cancel();
+        Prefs.CloudSyncFolderPath = "";
+        Prefs.CloudSyncFolderName = "";
+        SavePrefs(notify: false);
+        CloudSyncStatus = "";
+        CloudSyncError = "";
+        _lastObservedCloudWriteUtc = null;
+        NotifyChanged();
+    }
+
+    public void StartCloudSyncMonitoring()
+    {
+        StopCloudSyncMonitoring();
+        if (!IsCloudSyncConfigured || !Prefs.CloudAutoSyncEnabled) return;
+        if (!Directory.Exists(Prefs.CloudSyncFolderPath)) return;
+
+        try
+        {
+            var watcher = new FileSystemWatcher(Prefs.CloudSyncFolderPath, CloudDriveSyncService.SyncFileName)
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime | NotifyFilters.Size,
+                EnableRaisingEvents = true
+            };
+            FileSystemEventHandler handler = (_, _) => OnExternalCloudChangeDetected();
+            RenamedEventHandler renameHandler = (_, _) => OnExternalCloudChangeDetected();
+            watcher.Changed += handler;
+            watcher.Created += handler;
+            watcher.Renamed += renameHandler;
+            _cloudWatcher = watcher;
+        }
+        catch { }
+
+        // 18 秒低频兜底检查 mtime，无变更不读写
+        _cloudPollCts = new CancellationTokenSource();
+        var ct = _cloudPollCts.Token;
+        _ = Task.Run(async () =>
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try { await Task.Delay(18_000, ct); } catch { break; }
+                if (ct.IsCancellationRequested) break;
+                if (!IsCloudSyncConfigured || !Prefs.CloudAutoSyncEnabled || IsCloudSyncing) continue;
+                if ((DateTime.UtcNow - _lastSelfWriteUtc).TotalSeconds < 3.0) continue;
+
+                var filePath = Path.Combine(Prefs.CloudSyncFolderPath, CloudDriveSyncService.SyncFileName);
+                if (!File.Exists(filePath)) continue;
+                var writeUtc = File.GetLastWriteTimeUtc(filePath);
+                if (_lastObservedCloudWriteUtc is null || (writeUtc - _lastObservedCloudWriteUtc.Value).TotalSeconds > 0.5)
+                {
+                    _ = SyncWithCloudDriveAsync("poll");
+                }
+            }
+        }, ct);
+    }
+
+    public void StopCloudSyncMonitoring()
+    {
+        if (_cloudWatcher is not null)
+        {
+            try { _cloudWatcher.EnableRaisingEvents = false; _cloudWatcher.Dispose(); } catch { }
+            _cloudWatcher = null;
+        }
+        _cloudPollCts?.Cancel();
+        _cloudPollCts = null;
+    }
+
+    private void OnExternalCloudChangeDetected()
+    {
+        if ((DateTime.UtcNow - _lastSelfWriteUtc).TotalSeconds < 2.5) return;
+        if (!IsCloudSyncConfigured || !Prefs.CloudAutoSyncEnabled || IsCloudSyncing) return;
+        _ = SyncWithCloudDriveAsync("cloud-change");
+    }
+
+    public void ScheduleCloudSyncPush()
+    {
+        if (!IsCloudSyncConfigured || !Prefs.CloudAutoSyncEnabled || _isApplyingCloudSync) return;
+        _cloudDebounceCts?.Cancel();
+        _cloudDebounceCts = new CancellationTokenSource();
+        var ct = _cloudDebounceCts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(2000, ct);
+                if (!ct.IsCancellationRequested)
+                    await SyncWithCloudDriveAsync("auto-push");
+            }
+            catch { }
+        }, ct);
+    }
+
+    public async Task SyncWithCloudDriveAsync(string trigger = "manual")
+    {
+        if (!IsCloudSyncConfigured) return;
+        if (IsCloudSyncing)
+        {
+            _pendingCloudResync = true;
+            return;
+        }
+
+        IsCloudSyncing = true;
+        CloudSyncError = "";
+        if (trigger == "manual") CloudSyncStatus = "正在与云盘目录同步…";
+        NotifyChanged();
+
+        var folder = Prefs.CloudSyncFolderPath;
+        var localSnapshot = BuildLocalCloudSnapshot();
+
+        try
+        {
+            var outcome = await Task.Run(() => CloudDriveSyncService.PerformSync(folder, localSnapshot));
+
+            if (outcome.DidWriteCloud) _lastSelfWriteUtc = DateTime.UtcNow;
+            if (outcome.FinalWriteUtc is not null) _lastObservedCloudWriteUtc = outcome.FinalWriteUtc;
+
+            ApplyMergedCloudSnapshot(outcome.Merged, outcome.LocalIdRemap, outcome.HadRemoteChanges);
+            IsCloudSyncing = false;
+
+            var nowStr = DateTime.Now.ToString("HH:mm:ss");
+            var myDev = Environment.MachineName;
+            if (!string.IsNullOrWhiteSpace(outcome.RemoteDevice) && outcome.RemoteDevice != myDev)
+                CloudSyncStatus = $"同步完成 · {nowStr}（已与 {outcome.RemoteDevice} 合并，共 {outcome.Merged.Banks.Count} 个科目）";
+            else
+                CloudSyncStatus = $"同步完成 · {nowStr}（共 {outcome.Merged.Banks.Count} 个科目）";
+            NotifyChanged();
+
+            if (_pendingCloudResync)
+            {
+                _pendingCloudResync = false;
+                _ = SyncWithCloudDriveAsync("pending");
+            }
+        }
+        catch (Exception ex)
+        {
+            IsCloudSyncing = false;
+            _pendingCloudResync = false;
+            CloudSyncError = $"同步失败：{ex.Message}";
+            NotifyChanged();
+        }
+    }
+
+    private CloudSyncSnapshotDto BuildLocalCloudSnapshot()
+    {
+        var qsMap = new Dictionary<string, List<Question>>();
+        var stateMap = new Dictionary<string, CloudBankStateDto>();
+
+        foreach (var b in Banks)
+        {
+            var qs = (b.Id == Prefs.ActiveBankId && AllQuestions.Count > 0) ? AllQuestions : LoadQuestionsForBank(b.Id);
+            qsMap[b.Id] = qs;
+            var st = b.Id == Prefs.ActiveBankId ? BankState : LoadStateForBank(b.Id);
+            stateMap[b.Id] = new CloudBankStateDto
+            {
+                History = new Dictionary<int, StudyRecord>(st.History),
+                Favorites = st.Favorites.OrderBy(x => x).ToList(),
+                Mastered = st.Mastered.OrderBy(x => x).ToList(),
+                RemovedFromWrong = (st.RemovedFromWrong ?? new HashSet<int>()).OrderBy(x => x).ToList(),
+                Notes = new Dictionary<int, string>(st.Notes ?? new Dictionary<int, string>()),
+                LastAiReport = st.LastAiReport,
+                LastAiTime = st.LastAiTime,
+                UpdatedAt = st.UpdatedAt,
+                ClearedAt = st.ClearedAt
+            };
+        }
+
+        return new CloudSyncSnapshotDto
+        {
+            SchemaVersion = 1,
+            UpdatedAt = UnixNow(),
+            DeviceName = Environment.MachineName,
+            Banks = Banks.Select(CloudBankDto.FromLocal).ToList(),
+            BankQuestions = qsMap,
+            BankStates = stateMap,
+            Checkpoints = new Dictionary<string, PracticeCheckpoint>(_checkpoints),
+            DeletedBanks = _deletedBanks.Count > 0 ? new Dictionary<string, double>(_deletedBanks) : null,
+            AllShortAnswerMode = Prefs.AllShortAnswerMode,
+            ShuffleOrder = Prefs.ShuffleOrder
+        };
+    }
+
+    private void ApplyMergedCloudSnapshot(
+        CloudSyncSnapshotDto merged,
+        Dictionary<string, string> localIdRemap,
+        bool remoteUpdated)
+    {
+        if (!remoteUpdated) return;
+        _isApplyingCloudSync = true;
+        try
+        {
+            var oldIds = new HashSet<string>(Banks.Select(b => b.Id));
+            var newBanks = merged.Banks.Select(b => b.ToLocal()).ToList();
+            var newIds = new HashSet<string>(newBanks.Select(b => b.Id));
+
+            if (merged.DeletedBanks is not null)
+            {
+                _deletedBanks = new Dictionary<string, double>(merged.DeletedBanks);
+                SaveDeletedBanks();
+            }
+
+            foreach (var obsoleteId in oldIds.Except(newIds))
+            {
+                try { File.Delete(BankQuestionsPath(obsoleteId)); } catch { }
+                try { File.Delete(BankStatePath(obsoleteId)); } catch { }
+            }
+
+            Banks = newBanks;
+            SaveBanksCatalog();
+
+            foreach (var (bid, qs) in merged.BankQuestions)
+            {
+                try { File.WriteAllText(BankQuestionsPath(bid), JsonSerializer.Serialize(qs, JsonOpts)); } catch { }
+            }
+
+            foreach (var (bid, dto) in merged.BankStates)
+            {
+                var st = new PerBankState
+                {
+                    History = new Dictionary<int, StudyRecord>(dto.History),
+                    Favorites = new HashSet<int>(dto.Favorites),
+                    Mastered = new HashSet<int>(dto.Mastered),
+                    RemovedFromWrong = new HashSet<int>(dto.RemovedFromWrong ?? new List<int>()),
+                    Notes = new Dictionary<int, string>(dto.Notes ?? new Dictionary<int, string>()),
+                    LastAiReport = dto.LastAiReport,
+                    LastAiTime = dto.LastAiTime,
+                    UpdatedAt = dto.UpdatedAt,
+                    ClearedAt = dto.ClearedAt
+                };
+                try { File.WriteAllText(BankStatePath(bid), JsonSerializer.Serialize(st, JsonOpts)); } catch { }
+            }
+
+            _checkpoints = new Dictionary<string, PracticeCheckpoint>(merged.Checkpoints);
+            SaveCheckpointsToDisk();
+
+            var remappedActive = localIdRemap.GetValueOrDefault(Prefs.ActiveBankId, Prefs.ActiveBankId);
+            var targetId = Banks.Any(b => b.Id == remappedActive) ? remappedActive : (Banks.FirstOrDefault()?.Id ?? "");
+            SelectBank(targetId);
+            CloudSyncApplied?.Invoke();
+        }
+        finally
+        {
+            _isApplyingCloudSync = false;
+        }
+    }
+
+    // MARK: - AI Diagnosis & Single Mistake Coach
 
     public string BuildDiagnosisPrompt()
     {
@@ -477,14 +930,16 @@ public sealed class ExamStore
                 BankState.LastAiTime = ts;
                 WrongsSinceLastAi = 0;
                 HasUnreadAiReport = markUnread;
-                SaveCurrentBankState();
+                SaveCurrentBankState(touchTimestamp: true);
             }
             else
             {
                 var st = LoadStateForBank(targetBankId);
                 st.LastAiReport = finalText;
                 st.LastAiTime = ts;
+                st.UpdatedAt = UnixNow();
                 File.WriteAllText(BankStatePath(targetBankId), JsonSerializer.Serialize(st, JsonOpts));
+                ScheduleCloudSyncPush();
             }
         }
         catch (Exception ex)
@@ -505,11 +960,11 @@ public sealed class ExamStore
 
         var optsText = string.Join(" | ", q.Options.Select(o => $"{o.Key}. {o.Text}"));
         var userMsg = $"""
-题目（{q.ChapterLabel} · {q.Type}）：{q.Stem}
+题目（{q.ChapterLabel} · {q.EffectiveType(Prefs.AllShortAnswerMode)}）：{q.Stem}
 {(string.IsNullOrEmpty(optsText) ? "" : $"选项：{optsText}")}
-学生误选：{chosen}
-正确答案：{q.Answer}
-请用2～3句简短中文直接点破：1）为什么会掉进这个错选坑；2）一句话记忆口诀。禁止寒暄和长篇大论。
+学生作答：{chosen}
+正确答案：{q.EffectiveAnswer(Prefs.AllShortAnswerMode)}
+请用2～3句简短中文直接点破：1）为什么会掉进这个错选/漏答坑；2）一句话记忆口诀。禁止寒暄和长篇大论。
 """;
         try
         {

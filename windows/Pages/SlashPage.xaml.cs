@@ -1,4 +1,5 @@
 using Microsoft.UI;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -7,6 +8,7 @@ using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Navigation;
 using Windows.System;
 using Windows.UI;
+using Windows.UI.Core;
 using AIExamSlash.Models;
 using AIExamSlash.Services;
 
@@ -33,11 +35,15 @@ public sealed partial class SlashPage : Page
     private CancellationTokenSource? _bannerCts;
     private CancellationTokenSource? _coachCts;
     private CancellationTokenSource? _followUpCts;
+    private CancellationTokenSource? _noteSaveCts;
     private bool _followUpSending;
+    private bool _notePanelExpanded;
+    private bool _suppressNoteEvents;
 
     private SurfacePalette Palette => SurfacePalette.ForMode(App.Store.Prefs.ThemeMode);
     private Question? CurrentQuestion => (_queue.Count > 0 && _currentIndex >= 0 && _currentIndex < _queue.Count) ? _queue[_currentIndex] : null;
     private bool IsCurrentRevealed => CurrentQuestion is { } q && (_sessionRevealed.Contains(q.Id) || _sessionResult.ContainsKey(q.Id));
+    private string ScopeKey => $"{App.Store.Prefs.ActiveBankId}|{_scope.Title}";
 
     public SlashPage()
     {
@@ -49,14 +55,26 @@ public sealed partial class SlashPage : Page
     {
         base.OnNavigatedTo(e);
         if (e.Parameter is SlashScopeArgs args) _scope = args;
-        PageTitleText.Text = _scope.IsMasteredScope ? "已掌握" : "百题斩";
-        RebuildQueue();
+        PageTitleText.Text = _scope.IsMasteredScope ? "已掌握" : (_scope.Mode == "wrong" ? "错题本" : "百题斩");
+        App.Store.CloudSyncApplied += OnCloudSyncApplied;
+        RestoreOrBuildQueue(persistIfRebuilt: true);
     }
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         base.OnNavigatedFrom(e);
+        FlushPendingNoteSave();
+        SaveCheckpoint();
+        App.Store.CloudSyncApplied -= OnCloudSyncApplied;
         CancelAllAsyncTasks();
+    }
+
+    private void OnCloudSyncApplied()
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            RestoreOrBuildQueue(persistIfRebuilt: false);
+        });
     }
 
     private void CancelAllAsyncTasks()
@@ -67,7 +85,7 @@ public sealed partial class SlashPage : Page
         _followUpCts?.Cancel();
     }
 
-    private List<Question> LoadScopeQuestions()
+    private List<Question> LoadScopeBaseQuestions()
     {
         var store = App.Store;
         IEnumerable<Question> src = _scope.Mode switch
@@ -78,6 +96,13 @@ public sealed partial class SlashPage : Page
             "fav" => store.FavoriteQuestions,
             _ => store.ActivePracticeQuestions
         };
+        return src.ToList();
+    }
+
+    private List<Question> LoadScopeQuestions()
+    {
+        var store = App.Store;
+        IEnumerable<Question> src = LoadScopeBaseQuestions();
         if (_selectedType != "全部") src = src.Where(q => q.Type == _selectedType);
         var list = src.ToList();
         if (store.Prefs.ShuffleOrder)
@@ -92,7 +117,76 @@ public sealed partial class SlashPage : Page
         return list;
     }
 
-    private void RebuildQueue(List<Question>? custom = null)
+    private void SaveCheckpoint()
+    {
+        if (_queue.Count == 0) return;
+        var cp = new PracticeCheckpoint
+        {
+            QueueIds = _queue.Select(q => q.Id).ToList(),
+            CurrentQuestionId = CurrentQuestion?.Id ?? _queue[0].Id,
+            CurrentIndex = _currentIndex,
+            SelectedType = _selectedType,
+            SessionResult = new Dictionary<int, bool>(_sessionResult),
+            SessionChosen = new Dictionary<int, string>(_sessionChosen),
+            SessionRevealed = _sessionRevealed.ToList(),
+            Combo = _combo,
+            MaxCombo = _maxCombo
+        };
+        App.Store.SavePracticeCheckpoint(ScopeKey, cp);
+    }
+
+    private void RestoreOrBuildQueue(bool persistIfRebuilt = true)
+    {
+        CancelAllAsyncTasks();
+        _followUpSending = false;
+
+        var cp = App.Store.GetPracticeCheckpoint(ScopeKey);
+        if (cp is not null)
+        {
+            _selectedType = string.IsNullOrEmpty(cp.SelectedType) ? "全部" : cp.SelectedType;
+            var eligible = LoadScopeBaseQuestions()
+                .Where(q => _selectedType == "全部" || q.Type == _selectedType)
+                .ToList();
+            var byId = eligible.ToDictionary(q => q.Id);
+            var restored = new List<Question>();
+            var seen = new HashSet<int>();
+            foreach (var id in cp.QueueIds)
+            {
+                if (byId.TryGetValue(id, out var found) && seen.Add(id))
+                    restored.Add(found);
+            }
+            foreach (var q in eligible)
+            {
+                if (seen.Add(q.Id)) restored.Add(q);
+            }
+
+            if (restored.Count > 0)
+            {
+                _queue = restored;
+                var idx = restored.FindIndex(q => q.Id == cp.CurrentQuestionId);
+                _currentIndex = idx >= 0 ? idx : Math.Clamp(cp.CurrentIndex, 0, restored.Count - 1);
+
+                _sessionResult.Clear();
+                foreach (var kv in cp.SessionResult) _sessionResult[kv.Key] = kv.Value;
+                _sessionChosen.Clear();
+                foreach (var kv in cp.SessionChosen) _sessionChosen[kv.Key] = kv.Value;
+                _sessionRevealed.Clear();
+                foreach (var id in cp.SessionRevealed) _sessionRevealed.Add(id);
+                _multiPicked.Clear();
+                _combo = cp.Combo;
+                _maxCombo = cp.MaxCombo;
+                _notePanelExpanded = false;
+
+                RenderCurrentQuestion(animateDirection: 0);
+                return;
+            }
+        }
+
+        _selectedType = "全部";
+        RebuildQueue(custom: null, persistCheckpoint: persistIfRebuilt);
+    }
+
+    private void RebuildQueue(List<Question>? custom = null, bool persistCheckpoint = true)
     {
         CancelAllAsyncTasks();
         _queue = custom ?? LoadScopeQuestions();
@@ -103,6 +197,13 @@ public sealed partial class SlashPage : Page
         _multiPicked.Clear();
         _combo = 0;
         _maxCombo = 0;
+        _notePanelExpanded = false;
+
+        if (persistCheckpoint)
+        {
+            if (_queue.Count == 0) App.Store.ClearPracticeCheckpoint(ScopeKey);
+            else SaveCheckpoint();
+        }
         RenderCurrentQuestion(animateDirection: 0);
     }
 
@@ -112,6 +213,9 @@ public sealed partial class SlashPage : Page
         PageRoot.Background = pal.Canvas;
 
         var store = App.Store;
+        var allShort = store.Prefs.AllShortAnswerMode;
+        ShortAnswerModePill.Visibility = allShort ? Visibility.Visible : Visibility.Collapsed;
+
         TopProgressBar.Maximum = Math.Max(1, _queue.Count);
         TopProgressBar.Value = _sessionResult.Count;
 
@@ -119,8 +223,11 @@ public sealed partial class SlashPage : Page
         {
             PracticeContentGrid.Visibility = Visibility.Collapsed;
             EmptyStatePanel.Visibility = Visibility.Visible;
+            RemoveWrongBtn.Visibility = Visibility.Collapsed;
             SlashMasterBtn.Visibility = Visibility.Collapsed;
+            NoteToggleBtn.Visibility = Visibility.Collapsed;
             FavBtn.Visibility = Visibility.Collapsed;
+            ResetWrongBtn.Visibility = (_scope.Mode == "wrong" && store.WrongQuestions.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
             PrevBtn.IsEnabled = false;
             NextBtn.IsEnabled = false;
 
@@ -138,6 +245,13 @@ public sealed partial class SlashPage : Page
                 EmptyStateDesc.Text = "在刷题界面点击右上角「斩杀」，题目就会收纳到这里";
                 EmptyImportBtn.Visibility = Visibility.Collapsed;
             }
+            else if (_scope.Mode == "wrong")
+            {
+                EmptyStateIcon.Glyph = "\uE73E";
+                EmptyStateTitle.Text = "错题本已清空";
+                EmptyStateDesc.Text = "当前科目没有待复习的错题，后续答错的题目会自动收录到这里";
+                EmptyImportBtn.Visibility = Visibility.Collapsed;
+            }
             else
             {
                 EmptyStateIcon.Glyph = "\uE721";
@@ -150,7 +264,13 @@ public sealed partial class SlashPage : Page
 
         PracticeContentGrid.Visibility = Visibility.Visible;
         EmptyStatePanel.Visibility = Visibility.Collapsed;
+        var isWrongScope = _scope.Mode == "wrong";
+        RemoveWrongBtn.Visibility = isWrongScope ? Visibility.Visible : Visibility.Collapsed;
+        RemoveWrongBtn.Foreground = pal.OrangeText;
+        ResetWrongBtn.Visibility = (isWrongScope && store.WrongQuestions.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
+        ResetWrongBtn.Foreground = pal.RedText;
         SlashMasterBtn.Visibility = Visibility.Visible;
+        NoteToggleBtn.Visibility = Visibility.Visible;
         FavBtn.Visibility = Visibility.Visible;
 
         // 顶部斩杀 / 放回题库按钮状态
@@ -167,20 +287,27 @@ public sealed partial class SlashPage : Page
             SlashMasterBtn.Foreground = pal.GreenText;
         }
 
+        var hasNote = store.HasNote(q.Id);
+        NoteToggleIcon.Foreground = (hasNote || _notePanelExpanded) ? pal.NoteAccent : pal.TextSecondary;
+
         var isFav = store.BankState.Favorites.Contains(q.Id);
         FavIcon.Glyph = isFav ? "\uE735" : "\uE734";
         FavIcon.Foreground = isFav ? pal.OrangeText : pal.TextSecondary;
 
+        var effType = q.EffectiveType(allShort);
+        var effAns = q.EffectiveAnswer(allShort);
+        var typeBadge = (allShort && q.IsChoiceQuestion) ? $"简答题（原{q.Type}）" : effType;
+
         // 辅助信息行
-        MetaLeftText.Text = $"{_currentIndex + 1} / {_queue.Count}  ·  {q.ChapterLabel}  ·  {q.Type}";
+        MetaLeftText.Text = $"{_currentIndex + 1} / {_queue.Count}  ·  {q.ChapterLabel}  ·  {typeBadge}";
         MetaLeftText.Foreground = pal.TextSecondary;
         var slashed = _sessionResult.Values.Count(v => v);
         SlashedCountText.Text = $"已斩 {slashed}";
         SlashedCountText.Foreground = pal.TextSecondary;
         ComboText.Text = _combo.ToString();
 
-        // 题干
-        StemText.Text = q.Stem;
+        // 题干（支持 LaTeX 数学排版）
+        StemText.Text = MathTextFormatter.Format(q.Stem);
         StemText.Foreground = pal.TextPrimary;
 
         // 选项或填空/简答
@@ -189,9 +316,9 @@ public sealed partial class SlashPage : Page
         FreeAnswerPanel.Visibility = Visibility.Collapsed;
 
         var isRev = IsCurrentRevealed;
-        if (q.Type is "单选题" or "判断题" or "多选题")
+        if (effType is "单选题" or "判断题" or "多选题")
         {
-            var isMulti = q.Type == "多选题";
+            var isMulti = effType == "多选题";
             var chosen = _sessionChosen.GetValueOrDefault(q.Id);
             var pickedSet = _multiPicked.GetValueOrDefault(q.Id) ?? new HashSet<string>();
 
@@ -209,10 +336,12 @@ public sealed partial class SlashPage : Page
         else
         {
             FreeAnswerPanel.Visibility = Visibility.Visible;
-            FreeInputBox.AcceptsReturn = q.Type == "简答题";
-            FreeInputBox.MinHeight = q.Type == "简答题" ? 118 : 44;
-            FreeInputBox.PlaceholderText = q.Type == "简答题"
-                ? "在此梳理要点（选填，支持回车 / Shift+回车换行）"
+            FreeInputBox.AcceptsReturn = effType == "简答题";
+            FreeInputBox.MinHeight = effType == "简答题" ? 118 : 44;
+            FreeInputBox.PlaceholderText = effType == "简答题"
+                ? (allShort && q.IsChoiceQuestion
+                    ? "全简答模式：先独立回忆答案要点（支持回车换行）…"
+                    : "在此梳理要点（选填，支持回车 / Shift+回车换行）")
                 : "在此默写答案（按回车核对）";
 
             RevealFreeBtn.Visibility = !isRev ? Visibility.Visible : Visibility.Collapsed;
@@ -221,7 +350,7 @@ public sealed partial class SlashPage : Page
             MarkWrongFreeBtn.Visibility = needJudge ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        // 解析卡片 & AI 教练追问区
+        // 解析卡片 + 历史作答统计 + AI 教练追问区
         if (isRev)
         {
             ExplanationCard.Visibility = Visibility.Visible;
@@ -239,9 +368,23 @@ public sealed partial class SlashPage : Page
                 ResultStatusText.Visibility = Visibility.Collapsed;
             }
 
-            CorrectAnswerText.Text = $"正确答案：{q.Answer}";
+            if (store.BankState.History.TryGetValue(q.Id, out var histRec) && histRec.Attempts > 0)
+            {
+                AttemptStatsPill.Visibility = Visibility.Visible;
+                AttemptStatsPill.Background = pal.CardHover;
+                AttemptStatsText.Text = histRec.Wrongs > 0
+                    ? $"已刷 {histRec.Attempts} 次 · 错 {histRec.Wrongs} 次"
+                    : $"已刷 {histRec.Attempts} 次 · 全对";
+                AttemptStatsText.Foreground = histRec.Wrongs > 0 ? pal.OrangeText : pal.GreenText;
+            }
+            else
+            {
+                AttemptStatsPill.Visibility = Visibility.Collapsed;
+            }
+
+            CorrectAnswerText.Text = $"正确答案：{MathTextFormatter.Format(effAns)}";
             CorrectAnswerText.Foreground = pal.TextPrimary;
-            ExplanationText.Text = q.Explanation;
+            ExplanationText.Text = MathTextFormatter.Format(q.Explanation);
             ExplanationText.Foreground = pal.TextSecondary;
 
             RenderAiCoachPanel(q, pal);
@@ -249,6 +392,25 @@ public sealed partial class SlashPage : Page
         else
         {
             ExplanationCard.Visibility = Visibility.Collapsed;
+        }
+
+        // 本题个人便签笔记卡
+        var showNote = _notePanelExpanded || hasNote;
+        NoteCard.Visibility = showNote ? Visibility.Visible : Visibility.Collapsed;
+        if (showNote)
+        {
+            NoteCard.Background = pal.NoteFill;
+            NoteCard.BorderBrush = pal.NoteBorder;
+            NoteCardIcon.Foreground = pal.NoteAccent;
+            NoteCardTitle.Foreground = pal.NoteAccent;
+            var currentNote = store.GetNote(q.Id);
+            ClearNoteBtn.Visibility = string.IsNullOrWhiteSpace(currentNote) ? Visibility.Collapsed : Visibility.Visible;
+            if (NoteInputBox.Text != currentNote)
+            {
+                _suppressNoteEvents = true;
+                NoteInputBox.Text = currentNote;
+                _suppressNoteEvents = false;
+            }
         }
 
         // 底部导航按钮
@@ -307,7 +469,7 @@ public sealed partial class SlashPage : Page
         {
             var body = new TextBlock
             {
-                Text = opt.Text,
+                Text = MathTextFormatter.Format(opt.Text),
                 FontSize = 18,
                 LineHeight = 27,
                 TextWrapping = TextWrapping.Wrap,
@@ -404,7 +566,9 @@ public sealed partial class SlashPage : Page
         AiCoachPanel.Visibility = Visibility.Visible;
         AiCoachPanel.Background = new SolidColorBrush(Color.FromArgb(24, 96, 165, 250));
         AiCoachTipText.Foreground = pal.TextPrimary;
-        AiCoachTipText.Text = hasCached ? cachedTip! : (AiCoachSpinner.IsActive ? "正在针对你的错选生成精简纠偏..." : "可在下方直接向 AI 追问本题相关知识点。");
+        AiCoachTipText.Text = hasCached
+            ? MathTextFormatter.Format(cachedTip!)
+            : (AiCoachSpinner.IsActive ? "正在针对你的错选生成精简纠偏..." : "可在下方直接向 AI 追问本题相关知识点。");
 
         ClearChatBtn.Visibility = chatHistory.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ChatMessagesPanel.Children.Clear();
@@ -421,7 +585,7 @@ public sealed partial class SlashPage : Page
                 Background = isUser ? pal.Accent : pal.Canvas,
                 Child = new TextBlock
                 {
-                    Text = string.IsNullOrEmpty(msg.Content) ? "思考中..." : msg.Content,
+                    Text = string.IsNullOrEmpty(msg.Content) ? "思考中..." : MathTextFormatter.Format(msg.Content),
                     FontSize = 14.5,
                     LineHeight = 22,
                     TextWrapping = TextWrapping.Wrap,
@@ -451,11 +615,14 @@ public sealed partial class SlashPage : Page
         else
         {
             _combo = 0;
-            ShowFeedbackBanner(false, $"答错了 · 正确答案：{q.Answer}");
+            var effAns = q.EffectiveAnswer(App.Store.Prefs.AllShortAnswerMode);
+            var shortHint = effAns.Length > 28 ? effAns[..28] + "…" : effAns;
+            ShowFeedbackBanner(false, $"答错了 · 正确答案：{MathTextFormatter.Format(shortHint)}");
             PlayShakeAnimation();
             TriggerSingleMistakeCoach(q, chosen);
         }
 
+        SaveCheckpoint();
         RenderCurrentQuestion(animateDirection: 0);
 
         if (isRight && App.Store.Prefs.AutoNext)
@@ -562,16 +729,19 @@ public sealed partial class SlashPage : Page
 
     private async void GoNext()
     {
+        FlushPendingNoteSave();
         CancelAllAsyncTasks();
         FollowUpInputBox.Text = "";
         FreeInputBox.Text = "";
         _followUpSending = false;
+        _notePanelExpanded = false;
         FeedbackBanner.Visibility = Visibility.Collapsed;
 
         if (_queue.Count == 0) return;
         if (_currentIndex < _queue.Count - 1)
         {
             _currentIndex++;
+            SaveCheckpoint();
             RenderCurrentQuestion(animateDirection: 1);
         }
         else
@@ -584,15 +754,18 @@ public sealed partial class SlashPage : Page
 
     private void GoPrev()
     {
+        FlushPendingNoteSave();
         CancelAllAsyncTasks();
         FollowUpInputBox.Text = "";
         FreeInputBox.Text = "";
         _followUpSending = false;
+        _notePanelExpanded = false;
         FeedbackBanner.Visibility = Visibility.Collapsed;
 
         if (_currentIndex > 0)
         {
             _currentIndex--;
+            SaveCheckpoint();
             RenderCurrentQuestion(animateDirection: -1);
         }
     }
@@ -628,11 +801,118 @@ public sealed partial class SlashPage : Page
         }
     }
 
+    // MARK: - Per-Question Note Handlers
+
+    private void NoteToggleBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentQuestion is not { } q) return;
+        _notePanelExpanded = !(_notePanelExpanded || App.Store.HasNote(q.Id));
+        if (!_notePanelExpanded && App.Store.HasNote(q.Id))
+        {
+            // 若已有笔记且用户点击按钮，聚焦到编辑框方便修改
+            NoteInputBox.Focus(FocusState.Programmatic);
+            return;
+        }
+        RenderCurrentQuestion(animateDirection: 0);
+        if (_notePanelExpanded) NoteInputBox.Focus(FocusState.Programmatic);
+    }
+
+    private void NoteInputBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_suppressNoteEvents || CurrentQuestion is not { } q) return;
+        var qid = q.Id;
+        var text = NoteInputBox.Text ?? "";
+        ClearNoteBtn.Visibility = string.IsNullOrWhiteSpace(text) ? Visibility.Collapsed : Visibility.Visible;
+
+        _noteSaveCts?.Cancel();
+        _noteSaveCts = new CancellationTokenSource();
+        var ct = _noteSaveCts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(400, ct);
+                if (!ct.IsCancellationRequested)
+                {
+                    DispatcherQueue.TryEnqueue(() => App.Store.SaveNote(qid, text));
+                }
+            }
+            catch { }
+        }, ct);
+    }
+
+    private void NoteInputBox_LostFocus(object sender, RoutedEventArgs e)
+    {
+        FlushPendingNoteSave();
+    }
+
+    private void FlushPendingNoteSave()
+    {
+        _noteSaveCts?.Cancel();
+        if (CurrentQuestion is { } q && NoteCard.Visibility == Visibility.Visible)
+        {
+            App.Store.SaveNote(q.Id, NoteInputBox.Text ?? "");
+        }
+    }
+
+    private void ClearNoteBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentQuestion is not { } q) return;
+        _noteSaveCts?.Cancel();
+        _suppressNoteEvents = true;
+        NoteInputBox.Text = "";
+        _suppressNoteEvents = false;
+        _notePanelExpanded = false;
+        App.Store.SaveNote(q.Id, "");
+        RenderCurrentQuestion(animateDirection: 0);
+    }
+
     // MARK: - Event Handlers
+
+    private void RemoveWrongBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (CurrentQuestion is not { } q) return;
+        FlushPendingNoteSave();
+        CancelAllAsyncTasks();
+
+        App.Store.RemoveFromWrong(q.Id);
+        ShowFeedbackBanner(true, "已移出错题本");
+
+        _queue.RemoveAt(_currentIndex);
+        if (_currentIndex >= _queue.Count) _currentIndex = Math.Max(0, _queue.Count - 1);
+        FreeInputBox.Text = "";
+        _notePanelExpanded = false;
+        if (_queue.Count == 0) App.Store.ClearPracticeCheckpoint(ScopeKey);
+        else SaveCheckpoint();
+        RenderCurrentQuestion(animateDirection: 1);
+    }
+
+    private async void ResetWrongBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var count = App.Store.WrongQuestions.Count;
+        if (count == 0) return;
+
+        var dlg = new ContentDialog
+        {
+            XamlRoot = this.XamlRoot,
+            Title = $"确认重置《{App.Store.ActiveBank.Name}》错题本？",
+            Content = $"将把当前 {count} 道错题全部移出错题本（保留题库与历史答题次数，后续再次答错会自动重新收录）。",
+            PrimaryButtonText = "确定重置",
+            CloseButtonText = "取消"
+        };
+        if (await dlg.ShowAsync() == ContentDialogResult.Primary)
+        {
+            FlushPendingNoteSave();
+            App.Store.ResetWrongBook();
+            RebuildQueue();
+            ShowFeedbackBanner(true, "已重置错题本");
+        }
+    }
 
     private void SlashMasterBtn_Click(object sender, RoutedEventArgs e)
     {
         if (CurrentQuestion is not { } q) return;
+        FlushPendingNoteSave();
         CancelAllAsyncTasks();
 
         if (_scope.IsMasteredScope)
@@ -649,6 +929,9 @@ public sealed partial class SlashPage : Page
         _queue.RemoveAt(_currentIndex);
         if (_currentIndex >= _queue.Count) _currentIndex = Math.Max(0, _queue.Count - 1);
         FreeInputBox.Text = "";
+        _notePanelExpanded = false;
+        if (_queue.Count == 0) App.Store.ClearPracticeCheckpoint(ScopeKey);
+        else SaveCheckpoint();
         RenderCurrentQuestion(animateDirection: 1);
     }
 
@@ -662,7 +945,7 @@ public sealed partial class SlashPage : Page
     private void FilterBtn_Click(object sender, RoutedEventArgs e)
     {
         var store = App.Store;
-        var root = new StackPanel { Width = 320, Spacing = 14 };
+        var root = new StackPanel { Width = 340, Spacing = 14 };
         root.Children.Add(new TextBlock { Text = "筛选与刷题设置", FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
 
         // 题型筛选（3x2 网格，防止裁切）
@@ -695,11 +978,18 @@ public sealed partial class SlashPage : Page
         }
         root.Children.Add(grid);
 
-        // 背景主题
+        // 背景主题（2x2 网格：跟随系统 / 深色 / 浅色 / 护眼米色）
         root.Children.Add(new TextBlock { Text = "背景主题", FontSize = 12.5, Opacity = 0.72 });
-        var themePanel = new Grid { ColumnSpacing = 8 };
-        for (var c = 0; c < 3; c++) themePanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        (string label, AppThemeMode mode)[] themes = { ("深色", AppThemeMode.Dark), ("浅色", AppThemeMode.Light), ("护眼米色", AppThemeMode.Beige) };
+        var themePanel = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+        for (var c = 0; c < 2; c++) themePanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        for (var r = 0; r < 2; r++) themePanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        (string label, AppThemeMode mode)[] themes =
+        {
+            ("跟随系统", AppThemeMode.System),
+            ("深色", AppThemeMode.Dark),
+            ("浅色", AppThemeMode.Light),
+            ("护眼米色", AppThemeMode.Beige)
+        };
         for (var i = 0; i < themes.Length; i++)
         {
             var (lbl, m) = themes[i];
@@ -717,12 +1007,22 @@ public sealed partial class SlashPage : Page
                 flyout.Hide();
                 RenderCurrentQuestion(animateDirection: 0);
             };
-            Grid.SetColumn(tb, i);
+            Grid.SetRow(tb, i / 2);
+            Grid.SetColumn(tb, i % 2);
             themePanel.Children.Add(tb);
         }
         root.Children.Add(themePanel);
 
-        // 乱序与自动切题
+        // 全简答题模式 / 乱序 / 自动切题
+        var allShortToggle = new ToggleSwitch { Header = "全简答题模式（选择题转简答）", IsOn = store.Prefs.AllShortAnswerMode };
+        allShortToggle.Toggled += (_, _) =>
+        {
+            store.Prefs.AllShortAnswerMode = allShortToggle.IsOn;
+            store.SavePrefs();
+            RenderCurrentQuestion(animateDirection: 0);
+        };
+        root.Children.Add(allShortToggle);
+
         var shuffleToggle = new ToggleSwitch { Header = "随机乱序出题", IsOn = store.Prefs.ShuffleOrder };
         shuffleToggle.Toggled += (_, _) => { store.Prefs.ShuffleOrder = shuffleToggle.IsOn; store.SavePrefs(); RebuildQueue(); };
         root.Children.Add(shuffleToggle);
@@ -770,6 +1070,21 @@ public sealed partial class SlashPage : Page
         bottomBtns.Children.Add(restart);
         root.Children.Add(bottomBtns);
 
+        if (_scope.Mode == "wrong" && store.WrongQuestions.Count > 0)
+        {
+            var resetWrongBtn = new Button
+            {
+                Content = $"重置错题本（清空 {store.WrongQuestions.Count} 题）",
+                HorizontalAlignment = HorizontalAlignment.Stretch
+            };
+            resetWrongBtn.Click += (_, _) =>
+            {
+                flyout.Hide();
+                ResetWrongBtn_Click(resetWrongBtn, new RoutedEventArgs());
+            };
+            root.Children.Add(resetWrongBtn);
+        }
+
         flyout.ShowAt(FilterBtn);
     }
 
@@ -783,9 +1098,10 @@ public sealed partial class SlashPage : Page
 
     private void FreeInputBox_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (CurrentQuestion is { } q && q.Type == "填空题" && e.Key == VirtualKey.Enter)
+        if (CurrentQuestion is { } q && q.EffectiveType(App.Store.Prefs.AllShortAnswerMode) == "填空题" && e.Key == VirtualKey.Enter)
         {
             _sessionRevealed.Add(q.Id);
+            SaveCheckpoint();
             RenderCurrentQuestion(animateDirection: 0);
         }
     }
@@ -794,17 +1110,22 @@ public sealed partial class SlashPage : Page
     {
         if (CurrentQuestion is not { } q) return;
         _sessionRevealed.Add(q.Id);
+        SaveCheckpoint();
         RenderCurrentQuestion(animateDirection: 0);
     }
 
     private void MarkRightFreeBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (CurrentQuestion is { } q) FinalizeAnswer(q, true, "已掌握");
+        if (CurrentQuestion is not { } q) return;
+        var typed = (FreeInputBox.Text ?? "").Trim();
+        FinalizeAnswer(q, true, string.IsNullOrEmpty(typed) ? "已掌握" : typed);
     }
 
     private void MarkWrongFreeBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (CurrentQuestion is { } q) FinalizeAnswer(q, false, "未记住");
+        if (CurrentQuestion is not { } q) return;
+        var typed = (FreeInputBox.Text ?? "").Trim();
+        FinalizeAnswer(q, false, string.IsNullOrEmpty(typed) ? "未记住" : typed);
     }
 
     private void PrevBtn_Click(object sender, RoutedEventArgs e) => GoPrev();
@@ -822,12 +1143,25 @@ public sealed partial class SlashPage : Page
         }
     }
 
+    private static bool HasModifierDown()
+    {
+        var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(CoreVirtualKeyStates.Down);
+        var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(CoreVirtualKeyStates.Down);
+        var alt = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu).HasFlag(CoreVirtualKeyStates.Down);
+        return shift || ctrl || alt;
+    }
+
     private void Page_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (FocusManager.GetFocusedElement(this.XamlRoot) is TextBox) return;
+        var focused = FocusManager.GetFocusedElement(this.XamlRoot);
+        if (focused is TextBox or PasswordBox or RichEditBox) return;
+        if (HasModifierDown()) return;
+
         if (e.Key == VirtualKey.Left) { GoPrev(); e.Handled = true; }
         else if (e.Key == VirtualKey.Right) { GoNext(); e.Handled = true; }
-        else if (CurrentQuestion is { } q && q.Type is "单选题" or "判断题" && !_sessionResult.ContainsKey(q.Id))
+        else if (CurrentQuestion is { } q
+                 && q.EffectiveType(App.Store.Prefs.AllShortAnswerMode) is "单选题" or "判断题"
+                 && !_sessionResult.ContainsKey(q.Id))
         {
             int idx = e.Key switch
             {

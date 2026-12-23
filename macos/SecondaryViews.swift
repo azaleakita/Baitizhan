@@ -80,6 +80,12 @@ struct BankSearchView: View {
                                     Text("错题/重点")
                                         .font(.caption2.weight(.medium))
                                         .foregroundStyle(Color.orange)
+                                    Button("移出错题") {
+                                        store.removeFromWrong(q.id)
+                                    }
+                                    .font(.caption2)
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
                                 }
                                 Button {
                                     store.toggleFavorite(q.id)
@@ -570,6 +576,7 @@ struct SettingsView: View {
     @State private var testStatus: String = ""
     @State private var isTesting: Bool = false
     @State private var showClearConfirm: Bool = false
+    @State private var showResetWrongConfirm: Bool = false
     @State private var showRenderedPreview: Bool = false
     @State private var pendingDeleteBank: CourseBank? = nil
     @State private var showSyncFolderPicker: Bool = false
@@ -870,8 +877,14 @@ struct SettingsView: View {
                 }
 
                 // 数据管理
-                HStack {
+                HStack(spacing: 12) {
                     Spacer()
+                    Button("重置《\(store.activeBank.name)》错题本（\(store.wrongQuestions.count) 题）", role: .destructive) {
+                        showResetWrongConfirm = true
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(store.wrongQuestions.isEmpty)
+
                     Button("清空《\(store.activeBank.name)》本机刷题记录", role: .destructive) {
                         showClearConfirm = true
                     }
@@ -905,6 +918,12 @@ struct SettingsView: View {
             Button("确定清空", role: .destructive) { store.clearHistory() }
         } message: {
             Text("仅清空当前科目的答题记录与 AI 诊断缓存，不会删除题库本身。")
+        }
+        .alert("确认重置《\(store.activeBank.name)》错题本？", isPresented: $showResetWrongConfirm) {
+            Button("取消", role: .cancel) {}
+            Button("确定重置", role: .destructive) { store.resetWrongBook() }
+        } message: {
+            Text("将把当前 \(store.wrongQuestions.count) 道错题全部移出错题本（保留题库与历史答题次数，后续再次答错会自动重新收录）。")
         }
         .alert("确认删除科目《\(pendingDeleteBank?.name ?? "")》？", isPresented: Binding(
             get: { pendingDeleteBank != nil },

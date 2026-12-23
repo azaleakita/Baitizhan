@@ -255,6 +255,7 @@ struct RootSplitView: View {
             SlashPracticeView(
                 scopeTitle: "\(store.activeBank.name) · 错题本",
                 baseQuestions: store.wrongQuestions,
+                isWrongScope: true,
                 onGoAi: { selection = .aiDiagnosis },
                 onGoImport: { selection = .importBank },
                 onGoSettings: { selection = .settings }
