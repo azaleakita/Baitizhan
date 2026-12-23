@@ -23,6 +23,8 @@ public sealed partial class ExamModePage : Page
     private readonly Dictionary<string, double> _typePoints = new(DefaultPoints);
 
     private List<Question> _examQuestions = new();
+    private Dictionary<int, double> _examQuestionScores = new();
+    private bool _autoBalance100 = true;
     private int _currentIdx;
     private readonly Dictionary<int, string> _singleAnswers = new();
     private readonly Dictionary<int, HashSet<string>> _multiAnswers = new();
@@ -185,23 +187,50 @@ public sealed partial class ExamModePage : Page
                 {
                     if (double.IsNaN(args.NewValue)) return;
                     _typeCounts[capturedType] = Math.Clamp((int)Math.Round(args.NewValue), 0, avail);
-                    UpdateSummaryText();
+                    if (_autoBalance100) RenderSetupRows();
+                    else UpdateSummaryText();
                 };
                 Grid.SetColumn(countBox, 2);
                 row.Children.Add(countBox);
 
-                var ptsCombo = new ComboBox { Width = 86, IsEnabled = isOn, VerticalAlignment = VerticalAlignment.Center };
-                double[] scoreChoices = { 1, 2, 3, 4, 5, 10 };
-                foreach (var v in scoreChoices)
-                    ptsCombo.Items.Add(new ComboBoxItem { Content = $"{(int)v} 分/题", Tag = v });
-                var selIdx = Array.IndexOf(scoreChoices, pts);
-                ptsCombo.SelectedIndex = selIdx >= 0 ? selIdx : 1;
+                var ptsCombo = new ComboBox { Width = 100, IsEnabled = isOn, VerticalAlignment = VerticalAlignment.Center };
+                if (_autoBalance100)
+                {
+                    double[] weightChoices = { 1, 2, 3, 4, 5 };
+                    foreach (var v in weightChoices)
+                        ptsCombo.Items.Add(new ComboBoxItem { Content = $"权重 {(int)v}×", Tag = v });
+                    var selIdx = Array.IndexOf(weightChoices, pts);
+                    ptsCombo.SelectedIndex = selIdx >= 0 ? selIdx : 1;
+
+                    var unit = EffectiveUnitScore(t);
+                    var sub = unit * cnt;
+                    var scoreInfo = new TextBlock
+                    {
+                        Text = (isOn && cnt > 0) ? $"约 {FormatScore(unit)} 分/题 · 共 {FormatScore(sub)} 分" : "—",
+                        FontSize = 12,
+                        Foreground = (isOn && cnt > 0) ? pal.Accent : pal.TextSecondary,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        Margin = new Thickness(0, 0, 8, 0)
+                    };
+                    Grid.SetColumn(scoreInfo, 1);
+                    row.Children.Add(scoreInfo);
+                }
+                else
+                {
+                    double[] scoreChoices = { 1, 2, 3, 4, 5, 10 };
+                    foreach (var v in scoreChoices)
+                        ptsCombo.Items.Add(new ComboBoxItem { Content = $"每题 {(int)v} 分", Tag = v });
+                    var selIdx = Array.IndexOf(scoreChoices, pts);
+                    ptsCombo.SelectedIndex = selIdx >= 0 ? selIdx : 1;
+                }
                 ptsCombo.SelectionChanged += (_, _) =>
                 {
                     if (ptsCombo.SelectedItem is ComboBoxItem ci && ci.Tag is double d)
                     {
                         _typePoints[capturedType] = d;
-                        UpdateSummaryText();
+                        if (_autoBalance100) RenderSetupRows();
+                        else UpdateSummaryText();
                     }
                 };
                 Grid.SetColumn(ptsCombo, 3);
@@ -229,7 +258,7 @@ public sealed partial class ExamModePage : Page
         return total;
     }
 
-    private double ConfiguredTotalScore()
+    private double RawWeightTotal()
     {
         var total = 0.0;
         foreach (var t in AvailableTypes())
@@ -241,11 +270,66 @@ public sealed partial class ExamModePage : Page
         return total;
     }
 
+    private double ConfiguredTotalScore() =>
+        _autoBalance100 ? (ConfiguredTotalCount() > 0 ? 100.0 : 0.0) : RawWeightTotal();
+
+    private double EffectiveUnitScore(string type)
+    {
+        var w = _typePoints.GetValueOrDefault(type, DefaultPoints.GetValueOrDefault(type, 2.0));
+        if (!_autoBalance100) return w;
+        var sumW = RawWeightTotal();
+        return sumW > 0 ? 100.0 * w / sumW : 0.0;
+    }
+
+    private Dictionary<int, double> ComputeBalancedScores(List<Question> questions)
+    {
+        var map = new Dictionary<int, double>();
+        if (questions.Count == 0) return map;
+        if (!_autoBalance100)
+        {
+            foreach (var q in questions)
+                map[q.Id] = _typePoints.GetValueOrDefault(q.Type, DefaultPoints.GetValueOrDefault(q.Type, 2.0));
+            return map;
+        }
+
+        var weights = questions.Select(q => _typePoints.GetValueOrDefault(q.Type, DefaultPoints.GetValueOrDefault(q.Type, 2.0))).ToList();
+        var sumW = weights.Sum();
+        if (sumW <= 0) return map;
+
+        var tenths = weights.Select(w => Math.Max(1, (int)Math.Round(1000.0 * w / sumW))).ToList();
+        var diff = 1000 - tenths.Sum();
+        var order = Enumerable.Range(0, questions.Count)
+            .OrderByDescending(i => weights[i])
+            .ThenByDescending(i => i)
+            .ToList();
+        var cursor = 0;
+        while (diff != 0 && order.Count > 0)
+        {
+            var idx = order[cursor % order.Count];
+            if (diff > 0) { tenths[idx]++; diff--; }
+            else if (tenths[idx] > 1) { tenths[idx]--; diff++; }
+            cursor++;
+            if (cursor > order.Count * 20) break;
+        }
+
+        for (var i = 0; i < questions.Count; i++)
+            map[questions[i].Id] = tenths[i] / 10.0;
+        return map;
+    }
+
+    private void AutoBalance100Toggle_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (AutoBalance100Toggle is null || TypeRowsPanel is null) return;
+        _autoBalance100 = AutoBalance100Toggle.IsOn;
+        if (IsLoaded) RenderSetupRows();
+    }
+
     private void UpdateSummaryText()
     {
         var cnt = ConfiguredTotalCount();
         var score = ConfiguredTotalScore();
-        ConfigSummaryText.Text = $"本次试卷：共 {cnt} 题 · 满分 {FormatScore(score)} 分";
+        var suffix = (_autoBalance100 && cnt > 0) ? "（百分制已自动配平）" : "";
+        ConfigSummaryText.Text = $"本次试卷：共 {cnt} 题 · 满分 {FormatScore(score)} 分{suffix}";
         StartExamBtn.IsEnabled = cnt > 0;
     }
 
@@ -327,6 +411,7 @@ public sealed partial class ExamModePage : Page
         if (drawn.Count == 0) return;
 
         _examQuestions = drawn;
+        _examQuestionScores = ComputeBalancedScores(drawn);
         _pendingTypeConfig = cfg;
         _currentIdx = 0;
         _singleAnswers.Clear();
@@ -390,7 +475,7 @@ public sealed partial class ExamModePage : Page
         ExamProgressBar.Value = answered;
         AnswerSheetBtn.Content = $"答题卡（{answered}/{_examQuestions.Count}）";
 
-        var pts = _typePoints.GetValueOrDefault(q.Type, 2.0);
+        var pts = _examQuestionScores.GetValueOrDefault(q.Id, _typePoints.GetValueOrDefault(q.Type, 2.0));
         ExamMetaText.Text = $"第 {_currentIdx + 1} / {_examQuestions.Count} 题  ·  {q.ChapterLabel}  ·  {q.Type}（{FormatScore(pts)} 分）";
         ExamStemText.Text = MathTextFormatter.Format(q.Stem);
         ExamStemText.Foreground = pal.TextPrimary;
@@ -602,7 +687,7 @@ public sealed partial class ExamModePage : Page
 
         foreach (var q in _examQuestions)
         {
-            var maxPts = _typePoints.GetValueOrDefault(q.Type, DefaultPoints.GetValueOrDefault(q.Type, 2.0));
+            var maxPts = _examQuestionScores.GetValueOrDefault(q.Id, _typePoints.GetValueOrDefault(q.Type, DefaultPoints.GetValueOrDefault(q.Type, 2.0)));
             string userAns;
             bool isRight;
 

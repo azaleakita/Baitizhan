@@ -38,7 +38,10 @@
                 <!-- 自定义题型与分值 -->
                 <Border x:Name="TypeConfigCard" CornerRadius="14" Padding="16" BorderThickness="1">
                     <StackPanel Spacing="10">
-                        <TextBlock Text="自定义题型、抽取数量与每题分值（随机抽题）" FontSize="14.5" FontWeight="SemiBold"/>
+                        <Grid>
+                            <TextBlock Text="自定义题型、抽取数量与分值（随机抽题）" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <ToggleSwitch x:Name="AutoBalance100Toggle" Header="" OnContent="总分自动配平 100 分" OffContent="手动累加分值" IsOn="True" HorizontalAlignment="Right" Toggled="AutoBalance100Toggle_Toggled"/>
+                        </Grid>
                         <StackPanel x:Name="TypeRowsPanel" Spacing="8"/>
                     </StackPanel>
                 </Border>

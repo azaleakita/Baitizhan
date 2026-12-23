@@ -39,11 +39,13 @@ struct ExamModeView: View {
     @State private var typePoints: [String: Double] = [
         "单选题": 2.0, "多选题": 3.0, "判断题": 1.0, "填空题": 2.0, "简答题": 5.0
     ]
+    @State private var autoBalance100: Bool = true
     @State private var timeLimitMinutes: Int = 0 // 0 表示不限时（正计时）
     @State private var recordWrongsToBook: Bool = true
 
     // 考试作答状态（考试期间严格屏蔽解析与正误反馈）
     @State private var examQuestions: [Question] = []
+    @State private var examQuestionScores: [Int: Double] = [:]
     @State private var currentIdx: Int = 0
     @State private var singleAnswers: [Int: String] = [:]
     @State private var multiAnswers: [Int: Set<String>] = [:]
@@ -81,12 +83,71 @@ struct ExamModeView: View {
         }
     }
 
-    private var configuredTotalScore: Double {
+    private var rawWeightTotal: Double {
         availableTypes.reduce(0.0) { acc, t in
             guard enabledTypes.contains(t) else { return acc }
             let cnt = min(typeCounts[t] ?? 0, availableCount(for: t))
             return acc + Double(cnt) * (typePoints[t] ?? defaultScores[t] ?? 2.0)
         }
+    }
+
+    private var configuredTotalScore: Double {
+        if autoBalance100 {
+            return configuredTotalCount > 0 ? 100.0 : 0.0
+        }
+        return rawWeightTotal
+    }
+
+    private func effectiveUnitScore(for type: String) -> Double {
+        let baseWeight = typePoints[type] ?? defaultScores[type] ?? 2.0
+        if autoBalance100 {
+            guard rawWeightTotal > 0 else { return 0 }
+            return 100.0 * baseWeight / rawWeightTotal
+        }
+        return baseWeight
+    }
+
+    private func computeBalancedScores(for questions: [Question]) -> [Int: Double] {
+        guard !questions.isEmpty else { return [:] }
+        if !autoBalance100 {
+            var map: [Int: Double] = [:]
+            for q in questions {
+                map[q.id] = typePoints[q.type] ?? defaultScores[q.type] ?? 2.0
+            }
+            return map
+        }
+
+        let weights = questions.map { typePoints[$0.type] ?? defaultScores[$0.type] ?? 2.0 }
+        let sumW = weights.reduce(0.0, +)
+        guard sumW > 0 else { return [:] }
+
+        // 先按 0.1 分精度四舍五入，再把极小舍入余数（通常 ±0.1~0.3 分）平滑补齐到精确 100.0 分
+        var tenths = weights.map { max(1, Int((1000.0 * $0 / sumW).rounded())) }
+        var diff = 1000 - tenths.reduce(0, +)
+        // 按权重从大到小（同权重靠后优先）微调 0.1 分，确保总分严格等于 100.0 分
+        let order = questions.indices.sorted { a, b in
+            if weights[a] != weights[b] { return weights[a] > weights[b] }
+            return a > b
+        }
+        var cursor = 0
+        while diff != 0 && !order.isEmpty {
+            let idx = order[cursor % order.count]
+            if diff > 0 {
+                tenths[idx] += 1
+                diff -= 1
+            } else if tenths[idx] > 1 {
+                tenths[idx] -= 1
+                diff += 1
+            }
+            cursor += 1
+            if cursor > order.count * 20 { break }
+        }
+
+        var map: [Int: Double] = [:]
+        for (i, q) in questions.enumerated() {
+            map[q.id] = Double(tenths[i]) / 10.0
+        }
+        return map
     }
 
     var body: some View {
@@ -180,15 +241,38 @@ struct ExamModeView: View {
 
                     // 题型与抽题数量配置
                     GroupBox("自定义题型与分值（随机抽题）") {
-                        VStack(spacing: 10) {
+                        VStack(spacing: 12) {
+                            HStack(spacing: 12) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("总分自动配平为 100 分（百分制）")
+                                        .font(.callout.weight(.semibold))
+                                        .foregroundStyle(palette.textPrimary)
+                                    Text(autoBalance100
+                                         ? "已开启：无论抽取多少题，系统都会按题型权重比例自动折算为精确满分 100 分"
+                                         : "已关闭：按下方各题型手动设定的每题分值累加总分")
+                                        .font(.caption2)
+                                        .foregroundStyle(palette.textSecondary)
+                                }
+                                Spacer()
+                                Toggle("", isOn: $autoBalance100)
+                                    .labelsHidden()
+                                    .toggleStyle(.switch)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.08)))
+
                             ForEach(availableTypes, id: \.self) { t in
                                 let avail = availableCount(for: t)
                                 let isOn = enabledTypes.contains(t)
                                 let cnt = min(typeCounts[t] ?? 0, avail)
                                 let pts = typePoints[t] ?? defaultScores[t] ?? 2.0
+                                let unitScore = effectiveUnitScore(for: t)
+                                let subtotal = unitScore * Double(cnt)
 
-                                HStack(spacing: 14) {
-                                    Toggle(isOn: Binding(
+                                HStack(spacing: 12) {
+                                    // 左侧紧凑开关 + 题型标题（彻底解决 iPad 上开关漂浮到中间的问题）
+                                    Toggle("", isOn: Binding(
                                         get: { enabledTypes.contains(t) },
                                         set: { v in
                                             if v {
@@ -200,67 +284,114 @@ struct ExamModeView: View {
                                                 enabledTypes.remove(t)
                                             }
                                         }
-                                    )) {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(t)
-                                                .font(.callout.weight(.semibold))
-                                                .foregroundStyle(palette.textPrimary)
-                                            Text("题库共 \(avail) 题")
-                                                .font(.caption2)
-                                                .foregroundStyle(palette.textSecondary)
-                                        }
-                                    }
+                                    ))
+                                    .labelsHidden()
                                     #if os(macOS)
                                     .toggleStyle(.checkbox)
-                                    .frame(width: 135, alignment: .leading)
                                     #else
                                     .toggleStyle(.switch)
-                                    .frame(minWidth: 140, alignment: .leading)
                                     #endif
 
-                                    Spacer()
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(t)
+                                            .font(.callout.weight(.semibold))
+                                            .foregroundStyle(palette.textPrimary)
+                                            .lineLimit(1)
+                                        Text("题库共 \(avail) 题")
+                                            .font(.caption2)
+                                            .foregroundStyle(palette.textSecondary)
+                                            .lineLimit(1)
+                                    }
+                                    .frame(minWidth: 82, alignment: .leading)
+
+                                    Spacer(minLength: 8)
 
                                     // 抽题数量步进器
                                     HStack(spacing: 6) {
                                         Text("抽取")
                                             .font(.caption)
                                             .foregroundStyle(palette.textSecondary)
-                                        Stepper(value: Binding(
+                                            .fixedSize()
+                                        Text("\(cnt) 题")
+                                            .font(.callout.weight(.semibold).monospacedDigit())
+                                            .frame(minWidth: 44, alignment: .trailing)
+                                            .fixedSize()
+                                        Stepper("", value: Binding(
                                             get: { cnt },
                                             set: { newVal in
                                                 let clamped = max(0, min(avail, newVal))
                                                 typeCounts[t] = clamped
                                                 if clamped > 0 { enabledTypes.insert(t) }
                                             }
-                                        ), in: 0...avail) {
-                                            Text("\(cnt) 题")
-                                                .font(.callout.weight(.semibold).monospacedDigit())
-                                                .frame(width: 48, alignment: .trailing)
-                                        }
+                                        ), in: 0...avail)
+                                        .labelsHidden()
                                         .disabled(!isOn)
                                     }
 
-                                    // 每题分值
-                                    HStack(spacing: 4) {
-                                        Text("每题")
-                                            .font(.caption)
-                                            .foregroundStyle(palette.textSecondary)
-                                        Picker("", selection: Binding(
-                                            get: { pts },
-                                            set: { typePoints[t] = $0 }
-                                        )) {
-                                            ForEach([1.0, 2.0, 3.0, 4.0, 5.0, 10.0], id: \.self) { v in
-                                                Text("\(Int(v))分").tag(v)
+                                    // 分值显示 / 权重选择（严格单行不换行，修复 iPad 上 "2\n分" 折行问题）
+                                    if autoBalance100 {
+                                        HStack(spacing: 6) {
+                                            VStack(alignment: .trailing, spacing: 1) {
+                                                Text(isOn && cnt > 0 ? "约 \(formatScore(unitScore)) 分/题" : "—")
+                                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                                    .foregroundStyle(isOn && cnt > 0 ? Color.accentColor : palette.textSecondary)
+                                                    .lineLimit(1)
+                                                    .fixedSize()
+                                                Text(isOn && cnt > 0 ? "小计 \(formatScore(subtotal)) 分" : "未抽题")
+                                                    .font(.caption2.monospacedDigit())
+                                                    .foregroundStyle(palette.textSecondary)
+                                                    .lineLimit(1)
+                                                    .fixedSize()
                                             }
+                                            .frame(minWidth: 78, alignment: .trailing)
+
+                                            Menu {
+                                                ForEach([1.0, 2.0, 3.0, 4.0, 5.0], id: \.self) { w in
+                                                    Button("权重 \(Int(w))×") { typePoints[t] = w }
+                                                }
+                                            } label: {
+                                                HStack(spacing: 3) {
+                                                    Text("权重\(Int(pts))×")
+                                                        .font(.caption.weight(.medium))
+                                                        .lineLimit(1)
+                                                    Image(systemName: "chevron.up.chevron.down")
+                                                        .font(.system(size: 9))
+                                                }
+                                                .foregroundStyle(isOn ? palette.textPrimary : palette.textSecondary)
+                                                .padding(.horizontal, 8)
+                                                .padding(.vertical, 5)
+                                                .background(RoundedRectangle(cornerRadius: 7).fill(palette.cardFill))
+                                                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(palette.cardBorder, lineWidth: 1))
+                                                .fixedSize()
+                                            }
+                                            .disabled(!isOn)
                                         }
-                                        .labelsHidden()
-                                        .frame(width: 72)
+                                    } else {
+                                        Menu {
+                                            ForEach([1.0, 2.0, 3.0, 4.0, 5.0, 10.0], id: \.self) { v in
+                                                Button("每题 \(Int(v)) 分") { typePoints[t] = v }
+                                            }
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Text("每题 \(Int(pts)) 分")
+                                                    .font(.callout.weight(.medium).monospacedDigit())
+                                                    .lineLimit(1)
+                                                Image(systemName: "chevron.up.chevron.down")
+                                                    .font(.system(size: 10))
+                                            }
+                                            .foregroundStyle(isOn ? Color.accentColor : palette.textSecondary)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(RoundedRectangle(cornerRadius: 8).fill(palette.cardFill))
+                                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.cardBorder, lineWidth: 1))
+                                            .fixedSize()
+                                        }
                                         .disabled(!isOn)
                                     }
                                 }
                                 .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(RoundedRectangle(cornerRadius: 10).fill(palette.canvas.opacity(isOn ? 0.8 : 0.35)))
+                                .padding(.vertical, 10)
+                                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(palette.canvas.opacity(isOn ? 0.85 : 0.4)))
                             }
                         }
                         .padding(8)
@@ -280,7 +411,7 @@ struct ExamModeView: View {
                                     }
                                 }
                                 .labelsHidden()
-                                .frame(width: 240)
+                                .fixedSize(horizontal: true, vertical: false)
                             }
 
                             HStack {
@@ -295,7 +426,7 @@ struct ExamModeView: View {
                                     Text("90 分钟").tag(90)
                                 }
                                 .labelsHidden()
-                                .frame(width: 240)
+                                .fixedSize(horizontal: true, vertical: false)
                             }
 
                             Toggle("交卷后自动将答错题目收录进错题本", isOn: $recordWrongsToBook)
@@ -306,10 +437,20 @@ struct ExamModeView: View {
 
                     // 底部汇总 & 开始考试按钮
                     HStack(spacing: 16) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("本次试卷：共 \(configuredTotalCount) 题 · 满分 \(formatScore(configuredTotalScore)) 分")
-                                .font(.headline)
-                                .foregroundStyle(palette.textPrimary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 8) {
+                                Text("本次试卷：共 \(configuredTotalCount) 题 · 满分 \(formatScore(configuredTotalScore)) 分")
+                                    .font(.headline)
+                                    .foregroundStyle(palette.textPrimary)
+                                if autoBalance100 && configuredTotalCount > 0 {
+                                    Text("百分制已配平")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(Color.accentColor)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                                }
+                            }
                             Text("题目将按所选题型从题池中随机抽取；作答期间不显示答案与解析，交卷后自动出分与复盘。")
                                 .font(.caption)
                                 .foregroundStyle(palette.textSecondary)
@@ -346,14 +487,19 @@ struct ExamModeView: View {
             VStack(spacing: 3) {
                 Text(title)
                     .font(.callout.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .lineLimit(1)
                 Text(subtitle)
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.textSecondary)
+                    .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(palette.canvas.opacity(0.85)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.cardBorder, lineWidth: 1))
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.plain)
     }
 
     // MARK: - Phase 2: 闭卷考试作答（严格不显示答案与解析）
@@ -371,20 +517,25 @@ struct ExamModeView: View {
 
             // 辅助信息栏（闭卷提示 + 题号 + 计时）
             HStack {
-                Text("第 \(currentIdx + 1) / \(total) 题 · \(q.chapterLabel) · \(q.type)（\(formatScore(typePoints[q.type] ?? 2.0)) 分）")
+                Text("第 \(currentIdx + 1) / \(total) 题 · \(q.chapterLabel) · \(q.type)（\(formatScore(examQuestionScores[q.id] ?? typePoints[q.type] ?? 2.0)) 分）")
                     .font(.callout)
                     .foregroundStyle(palette.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Spacer()
                 HStack(spacing: 12) {
                     Label("闭卷中 · 交卷后显示解析", systemImage: "lock.fill")
                         .font(.caption)
                         .foregroundStyle(palette.textSecondary)
+                        .lineLimit(1)
                     Text("已答 \(answeredCnt)/\(total)")
                         .font(.callout.monospacedDigit())
                         .foregroundStyle(palette.textSecondary)
+                        .fixedSize()
                     Label(timerText, systemImage: "clock")
                         .font(.callout.weight(.semibold).monospacedDigit())
                         .foregroundStyle(isTimeUrgent ? Color.red : Color.accentColor)
+                        .fixedSize()
                 }
             }
             .padding(.horizontal, 36)
@@ -681,7 +832,7 @@ struct ExamModeView: View {
                                     Text("满分（\(formatScore(rec.maxScore))）").tag(rec.maxScore)
                                 }
                                 .pickerStyle(.segmented)
-                                .frame(width: 240)
+                                .frame(minWidth: 260, maxWidth: 310)
                             }
 
                             MathTextView(rawText: rec.stem, fontSize: 16, weight: .semibold, color: palette.textPrimary, lineSpacing: 4, selectable: true)
@@ -808,6 +959,7 @@ struct ExamModeView: View {
         guard !drawn.isEmpty else { return }
 
         examQuestions = drawn
+        examQuestionScores = computeBalancedScores(for: drawn)
         pendingTypeConfig = cfg
         currentIdx = 0
         singleAnswers = [:]
@@ -847,7 +999,7 @@ struct ExamModeView: View {
         var needsManualCheck = false
 
         for q in examQuestions {
-            let maxPts = typePoints[q.type] ?? defaultScores[q.type] ?? 2.0
+            let maxPts = examQuestionScores[q.id] ?? typePoints[q.type] ?? defaultScores[q.type] ?? 2.0
             let userAns: String
             let isRight: Bool
 
@@ -1202,7 +1354,7 @@ struct ExamResultReviewView: View {
                             Text("只看对题（\(record.correctCount)）").tag("对题")
                         }
                         .pickerStyle(.segmented)
-                        .frame(width: 280)
+                        .frame(minWidth: 300, maxWidth: 360)
                     }
 
                     ForEach(filteredReviewAnswers, id: \.offset) { idx, ans in
