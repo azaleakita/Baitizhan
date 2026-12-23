@@ -88,6 +88,42 @@ public sealed class PracticeCheckpoint
     [JsonPropertyName("updatedAt")] public double? UpdatedAt { get; set; }
 }
 
+public sealed class ExamAnswerRecord
+{
+    [JsonPropertyName("questionId")] public int QuestionId { get; set; }
+    [JsonPropertyName("questionType")] public string QuestionType { get; set; } = "单选题";
+    [JsonPropertyName("chapterId")] public string ChapterId { get; set; } = "";
+    [JsonPropertyName("chapterLabel")] public string ChapterLabel { get; set; } = "";
+    [JsonPropertyName("knowledgePoint")] public string KnowledgePoint { get; set; } = "";
+    [JsonPropertyName("stem")] public string Stem { get; set; } = "";
+    [JsonPropertyName("options")] public List<QuestionOption> Options { get; set; } = new();
+    [JsonPropertyName("correctAnswer")] public string CorrectAnswer { get; set; } = "";
+    [JsonPropertyName("userAnswer")] public string UserAnswer { get; set; } = "";
+    [JsonPropertyName("explanation")] public string Explanation { get; set; } = "";
+    [JsonPropertyName("isCorrect")] public bool IsCorrect { get; set; }
+    [JsonPropertyName("scoreEarned")] public double ScoreEarned { get; set; }
+    [JsonPropertyName("maxScore")] public double MaxScore { get; set; }
+}
+
+public sealed class ExamSessionRecord
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = Guid.NewGuid().ToString();
+    [JsonPropertyName("bankId")] public string BankId { get; set; } = "";
+    [JsonPropertyName("bankName")] public string BankName { get; set; } = "";
+    [JsonPropertyName("startedAt")] public double StartedAt { get; set; }
+    [JsonPropertyName("finishedAt")] public double FinishedAt { get; set; }
+    [JsonPropertyName("durationSeconds")] public int DurationSeconds { get; set; }
+    [JsonPropertyName("totalScore")] public double TotalScore { get; set; }
+    [JsonPropertyName("earnedScore")] public double EarnedScore { get; set; }
+    [JsonPropertyName("percentage")] public double Percentage { get; set; }
+    [JsonPropertyName("correctCount")] public int CorrectCount { get; set; }
+    [JsonPropertyName("wrongCount")] public int WrongCount { get; set; }
+    [JsonPropertyName("totalCount")] public int TotalCount { get; set; }
+    [JsonPropertyName("typeConfig")] public Dictionary<string, int> TypeConfig { get; set; } = new();
+    [JsonPropertyName("answers")] public List<ExamAnswerRecord> Answers { get; set; } = new();
+    [JsonPropertyName("aiWeaknessAnalysis")] public string? AiWeaknessAnalysis { get; set; }
+}
+
 public sealed class ChapterMeta
 {
     public string Id { get; set; } = "";
@@ -311,6 +347,7 @@ public sealed class CloudSyncSnapshotDto
     [JsonPropertyName("bankQuestions")] public Dictionary<string, List<Question>> BankQuestions { get; set; } = new();
     [JsonPropertyName("bankStates")] public Dictionary<string, CloudBankStateDto> BankStates { get; set; } = new();
     [JsonPropertyName("checkpoints")] public Dictionary<string, PracticeCheckpoint> Checkpoints { get; set; } = new();
+    [JsonPropertyName("examRecords")] public Dictionary<string, List<ExamSessionRecord>>? ExamRecords { get; set; }
     [JsonPropertyName("deletedBanks")] public Dictionary<string, double>? DeletedBanks { get; set; }
     [JsonPropertyName("allShortAnswerMode")] public bool? AllShortAnswerMode { get; set; }
     [JsonPropertyName("shuffleOrder")] public bool? ShuffleOrder { get; set; }

@@ -28,6 +28,7 @@ struct CloudSyncSnapshot: Codable {
     var bankQuestions: [String: [Question]]
     var bankStates: [String: CloudBankState]
     var checkpoints: [String: PracticeCheckpoint]
+    var examRecords: [String: [ExamSessionRecord]]? = nil
     var deletedBanks: [String: TimeInterval]? = nil
     var allShortAnswerMode: Bool?
     var shuffleOrder: Bool?
@@ -378,11 +379,14 @@ extension ExamStore {
     private func buildLocalCloudSnapshot() -> CloudSyncSnapshot {
         var qsMap: [String: [Question]] = [:]
         var stateMap: [String: CloudBankState] = [:]
+        var examMap: [String: [ExamSessionRecord]] = [:]
         let ud = UserDefaults.standard
 
         for bank in banks {
             let qs = (bank.id == activeBankId && !allQuestions.isEmpty) ? allQuestions : loadQuestionsForBank(bank.id)
             qsMap[bank.id] = qs
+            let recs = (bank.id == activeBankId) ? examRecords : loadExamRecords(forBankId: bank.id)
+            if !recs.isEmpty { examMap[bank.id] = recs }
             let st = loadStudyState(forBankId: bank.id)
             let updatedAt = ud.double(forKey: "mac_bank_updated_\(bank.id)")
             let clearedRaw = ud.double(forKey: "mac_bank_cleared_\(bank.id)")
@@ -408,6 +412,7 @@ extension ExamStore {
             bankQuestions: qsMap,
             bankStates: stateMap,
             checkpoints: allPracticeCheckpoints(),
+            examRecords: examMap.isEmpty ? nil : examMap,
             deletedBanks: deleted.isEmpty ? nil : deleted,
             allShortAnswerMode: allShortAnswerMode,
             shuffleOrder: shuffleOrder
@@ -871,6 +876,49 @@ extension ExamStore {
         ingestCheckpoints(local.checkpoints, remap: localIdRemap)
         ingestCheckpoints(remote.checkpoints, remap: remoteIdRemap)
 
+        // 5. 合并历次模拟考试记录（按 record.id 并集去重，按交卷时间升序）
+        var mergedExamRecords: [String: [ExamSessionRecord]] = [:]
+        for b in mergedBanks {
+            let localIds = localIdRemap.filter { $0.value == b.id }.map(\.key)
+            let remoteIds = remoteIdRemap.filter { $0.value == b.id }.map(\.key)
+            var byRecId: [String: ExamSessionRecord] = [:]
+
+            for lid in localIds {
+                for r in (local.examRecords?[lid] ?? []) {
+                    let normalized = ExamSessionRecord(
+                        id: r.id, bankId: b.id, bankName: b.name,
+                        startedAt: r.startedAt, finishedAt: r.finishedAt, durationSeconds: r.durationSeconds,
+                        totalScore: r.totalScore, earnedScore: r.earnedScore, percentage: r.percentage,
+                        correctCount: r.correctCount, wrongCount: r.wrongCount, totalCount: r.totalCount,
+                        typeConfig: r.typeConfig, answers: r.answers, aiWeaknessAnalysis: r.aiWeaknessAnalysis
+                    )
+                    byRecId[r.id] = normalized
+                }
+            }
+            for rid in remoteIds {
+                for r in (remote.examRecords?[rid] ?? []) {
+                    let normalized = ExamSessionRecord(
+                        id: r.id, bankId: b.id, bankName: b.name,
+                        startedAt: r.startedAt, finishedAt: r.finishedAt, durationSeconds: r.durationSeconds,
+                        totalScore: r.totalScore, earnedScore: r.earnedScore, percentage: r.percentage,
+                        correctCount: r.correctCount, wrongCount: r.wrongCount, totalCount: r.totalCount,
+                        typeConfig: r.typeConfig, answers: r.answers, aiWeaknessAnalysis: r.aiWeaknessAnalysis
+                    )
+                    if let existing = byRecId[r.id] {
+                        if (existing.aiWeaknessAnalysis ?? "").isEmpty && !(normalized.aiWeaknessAnalysis ?? "").isEmpty {
+                            byRecId[r.id] = normalized
+                        }
+                    } else {
+                        byRecId[r.id] = normalized
+                    }
+                }
+            }
+            let sorted = byRecId.values.sorted { $0.finishedAt < $1.finishedAt }
+            if !sorted.isEmpty {
+                mergedExamRecords[b.id] = sorted
+            }
+        }
+
         let remoteNewerGlobal = remote.updatedAt > local.updatedAt
         let merged = CloudSyncSnapshot(
             schemaVersion: 1,
@@ -880,6 +928,7 @@ extension ExamStore {
             bankQuestions: mergedQuestions,
             bankStates: mergedStates,
             checkpoints: mergedCheckpoints,
+            examRecords: mergedExamRecords.isEmpty ? nil : mergedExamRecords,
             deletedBanks: mergedDeleted.isEmpty ? nil : mergedDeleted,
             allShortAnswerMode: remoteNewerGlobal ? (remote.allShortAnswerMode ?? local.allShortAnswerMode) : local.allShortAnswerMode,
             shuffleOrder: remoteNewerGlobal ? (remote.shuffleOrder ?? local.shuffleOrder) : local.shuffleOrder
@@ -901,6 +950,7 @@ extension ExamStore {
         if a.banks != b.banks { return false }
         if a.bankStates != b.bankStates { return false }
         if a.checkpoints != b.checkpoints { return false }
+        if (a.examRecords ?? [:]) != (b.examRecords ?? [:]) { return false }
         if (a.deletedBanks ?? [:]) != (b.deletedBanks ?? [:]) { return false }
         if a.bankQuestions.keys != b.bankQuestions.keys { return false }
         for (bid, aQs) in a.bankQuestions {
@@ -931,6 +981,7 @@ extension ExamStore {
         }
         for obsoleteId in oldBankIds.subtracting(newBankIds) {
             try? FileManager.default.removeItem(at: bankQuestionsURL(obsoleteId))
+            try? FileManager.default.removeItem(at: examRecordsURL(obsoleteId))
             ud.removeObject(forKey: "mac_history_\(obsoleteId)")
             ud.removeObject(forKey: "mac_favorites_\(obsoleteId)")
             ud.removeObject(forKey: "mac_mastered_\(obsoleteId)")
@@ -975,8 +1026,14 @@ extension ExamStore {
             }
         }
 
-        // 3. 写回合并后的刷题断点
+        // 3. 写回合并后的刷题断点与考试记录
         replacePracticeCheckpoints(merged.checkpoints)
+        for b in merged.banks {
+            let recs = merged.examRecords?[b.id] ?? []
+            if !recs.isEmpty, let data = try? JSONEncoder().encode(recs) {
+                try? data.write(to: examRecordsURL(b.id), options: .atomic)
+            }
+        }
 
         // 4. 刷新当前活跃科目视图（若当前科目 ID 被规范映射，平滑跟随到新规范 ID）
         let remappedActive = localIdRemap[activeBankId] ?? activeBankId

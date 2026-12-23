@@ -17,6 +17,7 @@ targets:
       - path: ../macos/DiagnosisDashboardView.swift
       - path: ../macos/BankImportView.swift
       - path: ../macos/SecondaryViews.swift
+      - path: ../macos/ExamModeView.swift
       - path: ../macos/AIExamApp.swift
       - path: ../macos/ai_diagnosis_skill.md
         buildPhase: resources

@@ -24,6 +24,7 @@ swiftc -O -parse-as-library -DBLANK_EDITION \
   "$SRC_DIR/DiagnosisDashboardView.swift" \
   "$SRC_DIR/BankImportView.swift" \
   "$SRC_DIR/SecondaryViews.swift" \
+  "$SRC_DIR/ExamModeView.swift" \
   "$SRC_DIR/AIExamApp.swift" \
   -framework SwiftUI -framework AppKit -framework Foundation -framework PDFKit -framework Vision -framework Network \
   -o "$APP_BUNDLE/Contents/MacOS/AIExamSlashBlank"

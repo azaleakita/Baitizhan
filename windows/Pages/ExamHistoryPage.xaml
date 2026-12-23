@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="AIExamSlash.Pages.ExamHistoryPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer x:Name="PageRoot" VerticalScrollBarVisibility="Auto">
+        <StackPanel MaxWidth="880" HorizontalAlignment="Stretch" Padding="32,24,32,40" Spacing="20">
+            <Grid>
+                <StackPanel Spacing="3">
+                    <TextBlock Text="考试记录与成绩趋势" FontSize="22" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="SubtitleText" FontSize="12.5" Opacity="0.72"/>
+                </StackPanel>
+                <Button Content="开始新考试" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="8" Click="GoExamBtn_Click"/>
+            </Grid>
+
+            <!-- 空态 -->
+            <StackPanel x:Name="EmptyPanel" Visibility="Collapsed" HorizontalAlignment="Center" Spacing="12" Margin="0,64,0,0">
+                <FontIcon Glyph="&#xE9D9;" FontSize="44"/>
+                <TextBlock Text="还没有考试记录" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                <TextBlock Text="完成一次模拟考试后，这里将自动绘制你的分数变化折线图，并支持随时回看历次试卷解析。" FontSize="13.5" Opacity="0.72" HorizontalAlignment="Center"/>
+                <Button Content="立即开始模拟考试" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Center" CornerRadius="8" Click="GoExamBtn_Click"/>
+            </StackPanel>
+
+            <!-- 内容区 -->
+            <StackPanel x:Name="ContentPanel" Spacing="20">
+                <!-- KPI 指标卡 -->
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Border x:Name="KpiCard1" Grid.Column="0" CornerRadius="12" Padding="16" BorderThickness="1">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="累计考试" FontSize="12" Opacity="0.68"/>
+                            <TextBlock x:Name="KpiCountText" FontSize="24" FontWeight="Bold"/>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="KpiCard2" Grid.Column="1" CornerRadius="12" Padding="16" BorderThickness="1">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="平均得分率" FontSize="12" Opacity="0.68"/>
+                            <TextBlock x:Name="KpiAvgText" FontSize="24" FontWeight="Bold"/>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="KpiCard3" Grid.Column="2" CornerRadius="12" Padding="16" BorderThickness="1">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="最高得分率" FontSize="12" Opacity="0.68"/>
+                            <TextBlock x:Name="KpiBestText" FontSize="24" FontWeight="Bold"/>
+                        </StackPanel>
+                    </Border>
+                    <Border x:Name="KpiCard4" Grid.Column="3" CornerRadius="12" Padding="16" BorderThickness="1">
+                        <StackPanel Spacing="4">
+                            <TextBlock x:Name="KpiDeltaLabel" Text="最近趋势" FontSize="12" Opacity="0.68"/>
+                            <TextBlock x:Name="KpiDeltaText" FontSize="24" FontWeight="Bold"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- 考试分数折线图 -->
+                <Border x:Name="ChartCard" CornerRadius="14" Padding="18" BorderThickness="1">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="考试分数折线图（得分率 %）" FontSize="15.5" FontWeight="SemiBold"/>
+                        <Canvas x:Name="ScoreLineChartCanvas" Height="240" SizeChanged="ScoreLineChartCanvas_SizeChanged"/>
+                        <Grid>
+                            <TextBlock x:Name="ChartSelectionText" Text="点击折线上的任意节点可查看详情，或点击下方历次记录直接进入逐题复盘。" FontSize="12" Opacity="0.72" VerticalAlignment="Center"/>
+                            <Button x:Name="OpenSelectedReviewBtn" Content="打开该次复盘" Visibility="Collapsed" HorizontalAlignment="Right" CornerRadius="7" Click="OpenSelectedReviewBtn_Click"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- 累计薄弱章节 -->
+                <Border x:Name="CumulativeWeakCard" CornerRadius="14" Padding="18" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="历次考试累计薄弱章节 Top" FontSize="15.5" FontWeight="SemiBold"/>
+                        <StackPanel x:Name="CumulativeWeakPanel" Spacing="8"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- 历次考试记录列表 -->
+                <Border x:Name="RecordsListCard" CornerRadius="14" Padding="18" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="历次考试记录（点击查看成绩单与逐题复盘）" FontSize="15.5" FontWeight="SemiBold"/>
+                        <StackPanel x:Name="RecordsListPanel" Spacing="8"/>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

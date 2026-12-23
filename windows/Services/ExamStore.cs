@@ -18,6 +18,7 @@ public sealed class ExamStore
     public List<CourseBank> Banks { get; private set; } = new();
     public List<Question> AllQuestions { get; private set; } = new();
     public PerBankState BankState { get; private set; } = new();
+    public List<ExamSessionRecord> ExamRecords { get; private set; } = new();
 
     public bool IsAutoDiagnosing { get; private set; }
     public bool HasUnreadAiReport { get; set; }
@@ -64,6 +65,75 @@ public sealed class ExamStore
     private string DeletedBanksPath => Path.Combine(DataDir, "deleted_banks.json");
     private string BankQuestionsPath(string bankId) => Path.Combine(DataDir, $"bank_{bankId}.json");
     private string BankStatePath(string bankId) => Path.Combine(DataDir, $"state_{bankId}.json");
+    private string ExamRecordsPath(string bankId) => Path.Combine(DataDir, $"exam_records_{bankId}.json");
+
+    public double? AverageExamPercentage =>
+        ExamRecords.Count == 0 ? null : ExamRecords.Average(r => r.Percentage);
+
+    public List<ExamSessionRecord> LoadExamRecordsForBank(string bankId)
+    {
+        if (string.IsNullOrEmpty(bankId)) return new();
+        var path = ExamRecordsPath(bankId);
+        if (File.Exists(path))
+        {
+            try
+            {
+                var list = JsonSerializer.Deserialize<List<ExamSessionRecord>>(File.ReadAllText(path), JsonOpts) ?? new();
+                return list.OrderBy(r => r.FinishedAt).ToList();
+            }
+            catch { }
+        }
+        return new();
+    }
+
+    public void SaveExamRecord(ExamSessionRecord record)
+    {
+        if (string.IsNullOrEmpty(record.BankId)) return;
+        var list = record.BankId == Prefs.ActiveBankId ? new List<ExamSessionRecord>(ExamRecords) : LoadExamRecordsForBank(record.BankId);
+        var idx = list.FindIndex(r => r.Id == record.Id);
+        if (idx >= 0) list[idx] = record;
+        else list.Add(record);
+        list = list.OrderBy(r => r.FinishedAt).ToList();
+        try { File.WriteAllText(ExamRecordsPath(record.BankId), JsonSerializer.Serialize(list, JsonOpts)); } catch { }
+        if (record.BankId == Prefs.ActiveBankId)
+        {
+            ExamRecords = list;
+            SaveCurrentBankState(touchTimestamp: true);
+        }
+        else
+        {
+            ScheduleCloudSyncPush();
+        }
+        NotifyChanged();
+    }
+
+    public void UpdateExamAiAnalysis(string recordId, string bankId, string analysis)
+    {
+        var list = bankId == Prefs.ActiveBankId ? new List<ExamSessionRecord>(ExamRecords) : LoadExamRecordsForBank(bankId);
+        var idx = list.FindIndex(r => r.Id == recordId);
+        if (idx < 0) return;
+        list[idx].AiWeaknessAnalysis = analysis;
+        try { File.WriteAllText(ExamRecordsPath(bankId), JsonSerializer.Serialize(list, JsonOpts)); } catch { }
+        if (bankId == Prefs.ActiveBankId)
+        {
+            ExamRecords = list;
+            SaveCurrentBankState(touchTimestamp: true);
+        }
+        else
+        {
+            ScheduleCloudSyncPush();
+        }
+        NotifyChanged();
+    }
+
+    public void DeleteExamRecord(string id)
+    {
+        if (string.IsNullOrEmpty(Prefs.ActiveBankId)) return;
+        ExamRecords.RemoveAll(r => r.Id == id);
+        try { File.WriteAllText(ExamRecordsPath(Prefs.ActiveBankId), JsonSerializer.Serialize(ExamRecords, JsonOpts)); } catch { }
+        SaveCurrentBankState(touchTimestamp: true);
+        NotifyChanged();
+    }
 
     public bool HasValidApiKey => !string.IsNullOrWhiteSpace(Prefs.ApiKey);
 
@@ -272,6 +342,7 @@ public sealed class ExamStore
             Prefs.ActiveBankId = "";
             AllQuestions = new();
             BankState = new();
+            ExamRecords = new();
             SingleMistakeCache.Clear();
             QuestionChats.Clear();
             WrongsSinceLastAi = 0;
@@ -298,6 +369,7 @@ public sealed class ExamStore
         BankState = LoadStateForBank(targetId);
         BankState.Notes ??= new Dictionary<int, string>();
         BankState.RemovedFromWrong ??= new HashSet<int>();
+        ExamRecords = LoadExamRecordsForBank(targetId);
         SingleMistakeCache.Clear();
         QuestionChats.Clear();
         WrongsSinceLastAi = 0;
@@ -413,6 +485,7 @@ public sealed class ExamStore
         SaveBanksCatalog();
         try { File.Delete(BankQuestionsPath(bankId)); } catch { }
         try { File.Delete(BankStatePath(bankId)); } catch { }
+        try { File.Delete(ExamRecordsPath(bankId)); } catch { }
         RemovePracticeCheckpointsForBank(bankId);
         _deletedBanks[bankId] = UnixNow();
         SaveDeletedBanks();
@@ -724,11 +797,14 @@ public sealed class ExamStore
     {
         var qsMap = new Dictionary<string, List<Question>>();
         var stateMap = new Dictionary<string, CloudBankStateDto>();
+        var examMap = new Dictionary<string, List<ExamSessionRecord>>();
 
         foreach (var b in Banks)
         {
             var qs = (b.Id == Prefs.ActiveBankId && AllQuestions.Count > 0) ? AllQuestions : LoadQuestionsForBank(b.Id);
             qsMap[b.Id] = qs;
+            var recs = b.Id == Prefs.ActiveBankId ? new List<ExamSessionRecord>(ExamRecords) : LoadExamRecordsForBank(b.Id);
+            if (recs.Count > 0) examMap[b.Id] = recs;
             var st = b.Id == Prefs.ActiveBankId ? BankState : LoadStateForBank(b.Id);
             stateMap[b.Id] = new CloudBankStateDto
             {
@@ -753,6 +829,7 @@ public sealed class ExamStore
             BankQuestions = qsMap,
             BankStates = stateMap,
             Checkpoints = new Dictionary<string, PracticeCheckpoint>(_checkpoints),
+            ExamRecords = examMap.Count > 0 ? examMap : null,
             DeletedBanks = _deletedBanks.Count > 0 ? new Dictionary<string, double>(_deletedBanks) : null,
             AllShortAnswerMode = Prefs.AllShortAnswerMode,
             ShuffleOrder = Prefs.ShuffleOrder
@@ -782,6 +859,7 @@ public sealed class ExamStore
             {
                 try { File.Delete(BankQuestionsPath(obsoleteId)); } catch { }
                 try { File.Delete(BankStatePath(obsoleteId)); } catch { }
+                try { File.Delete(ExamRecordsPath(obsoleteId)); } catch { }
             }
 
             Banks = newBanks;
@@ -811,6 +889,14 @@ public sealed class ExamStore
 
             _checkpoints = new Dictionary<string, PracticeCheckpoint>(merged.Checkpoints);
             SaveCheckpointsToDisk();
+
+            foreach (var b in newBanks)
+            {
+                if (merged.ExamRecords is not null && merged.ExamRecords.TryGetValue(b.Id, out var recs) && recs.Count > 0)
+                {
+                    try { File.WriteAllText(ExamRecordsPath(b.Id), JsonSerializer.Serialize(recs, JsonOpts)); } catch { }
+                }
+            }
 
             var remappedActive = localIdRemap.GetValueOrDefault(Prefs.ActiveBankId, Prefs.ActiveBankId);
             var targetId = Banks.Any(b => b.Id == remappedActive) ? remappedActive : (Banks.FirstOrDefault()?.Id ?? "");

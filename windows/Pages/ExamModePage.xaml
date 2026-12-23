@@ -1,0 +1,237 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="AIExamSlash.Pages.ExamModePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid x:Name="PageRoot">
+        <!-- 1. 组卷配置视图 -->
+        <ScrollViewer x:Name="SetupView" VerticalScrollBarVisibility="Auto">
+            <StackPanel MaxWidth="860" HorizontalAlignment="Stretch" Padding="32,24,32,36" Spacing="18">
+                <Grid>
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="模拟考试组卷" FontSize="22" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="SetupSubtitleText" FontSize="12.5" Opacity="0.72"/>
+                    </StackPanel>
+                    <Button x:Name="GoHistoryTopBtn" Content="考试记录与折线图" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="8" Click="GoHistoryBtn_Click"/>
+                </Grid>
+
+                <!-- 快捷预设 -->
+                <Border x:Name="PresetCard" CornerRadius="14" Padding="16" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="快捷组卷方案" FontSize="14.5" FontWeight="SemiBold"/>
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Button Grid.Column="0" HorizontalAlignment="Stretch" CornerRadius="8" Click="Preset20_Click" Content="快速测验（20题）"/>
+                            <Button Grid.Column="1" HorizontalAlignment="Stretch" CornerRadius="8" Click="Preset50_Click" Content="标准模拟（50题）"/>
+                            <Button Grid.Column="2" HorizontalAlignment="Stretch" CornerRadius="8" Click="Preset100_Click" Content="全真大考（100题）"/>
+                            <Button Grid.Column="3" HorizontalAlignment="Stretch" CornerRadius="8" Click="PresetAll_Click" Content="全题库抽测"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- 自定义题型与分值 -->
+                <Border x:Name="TypeConfigCard" CornerRadius="14" Padding="16" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="自定义题型、抽取数量与每题分值（随机抽题）" FontSize="14.5" FontWeight="SemiBold"/>
+                        <StackPanel x:Name="TypeRowsPanel" Spacing="8"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- 范围与限时 -->
+                <Border x:Name="OptionsCard" CornerRadius="14" Padding="16" BorderThickness="1">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="考试范围与选项" FontSize="14.5" FontWeight="SemiBold"/>
+                        <Grid>
+                            <TextBlock Text="抽题章节范围" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="ChapterScopeCombo" Width="260" HorizontalAlignment="Right" SelectionChanged="ChapterScopeCombo_SelectionChanged"/>
+                        </Grid>
+                        <Grid>
+                            <TextBlock Text="考试时长限制" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="TimeLimitCombo" Width="260" HorizontalAlignment="Right">
+                                <ComboBoxItem Content="不限时（正计时）" Tag="0"/>
+                                <ComboBoxItem Content="15 分钟" Tag="15"/>
+                                <ComboBoxItem Content="30 分钟" Tag="30"/>
+                                <ComboBoxItem Content="60 分钟" Tag="60"/>
+                                <ComboBoxItem Content="90 分钟" Tag="90"/>
+                            </ComboBox>
+                        </Grid>
+                        <ToggleSwitch x:Name="RecordWrongsToggle" Header="交卷后自动将答错题目收录进错题本" IsOn="True"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- 汇总与开始 -->
+                <Border x:Name="SummaryStartCard" CornerRadius="14" Padding="18" BorderThickness="1">
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="3" VerticalAlignment="Center">
+                            <TextBlock x:Name="ConfigSummaryText" FontSize="16" FontWeight="SemiBold"/>
+                            <TextBlock Text="考试期间严格隐藏答案与解析；交卷后自动评分、分析薄弱点并支持逐题复盘。" FontSize="12" Opacity="0.72" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <Button x:Name="StartExamBtn" Grid.Column="1" Content="开始考试" Style="{StaticResource AccentButtonStyle}" Padding="22,10" CornerRadius="9" FontSize="15" FontWeight="SemiBold" Click="StartExamBtn_Click"/>
+                    </Grid>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- 2. 闭卷作答视图（不显示任何解析与正误反馈） -->
+        <Grid x:Name="TakingView" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0" Padding="32,14,32,10">
+                <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <TextBlock Text="模拟考试中" FontSize="20" FontWeight="SemiBold"/>
+                    <TextBlock Text="闭卷作答 · 交卷后显示解析" FontSize="12.5" Opacity="0.68" VerticalAlignment="Center"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <TextBlock x:Name="TimerText" Text="00:00" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <Button Content="放弃考试" CornerRadius="8" Click="AbortExamBtn_Click"/>
+                    <Button Content="交卷" Style="{StaticResource AccentButtonStyle}" CornerRadius="8" Click="SubmitExamBtn_Click"/>
+                </StackPanel>
+            </Grid>
+
+            <ProgressBar x:Name="ExamProgressBar" Grid.Row="1" Minimum="0" Maximum="1" Value="0" Height="3"/>
+
+            <ScrollViewer x:Name="ExamQuestionScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                <StackPanel MaxWidth="820" HorizontalAlignment="Stretch" Padding="36,20,36,32" Spacing="20">
+                    <TextBlock x:Name="ExamMetaText" FontSize="13.5" Opacity="0.72"/>
+                    <TextBlock x:Name="ExamStemText" FontSize="24" FontWeight="SemiBold" LineHeight="36" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                    <StackPanel x:Name="ExamOptionsPanel" Spacing="12"/>
+                    <TextBox
+                        x:Name="ExamTextInput"
+                        Visibility="Collapsed"
+                        AcceptsReturn="True"
+                        TextWrapping="Wrap"
+                        MinHeight="120"
+                        MaxHeight="240"
+                        FontSize="16"
+                        PlaceholderText="请在此填写你的答案（交卷后可对照参考答案核对与复盘）…"
+                        TextChanged="ExamTextInput_TextChanged"/>
+                </StackPanel>
+            </ScrollViewer>
+
+            <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" Padding="36,12">
+                <Grid>
+                    <Button x:Name="ExamPrevBtn" Content="上一题" MinWidth="100" CornerRadius="8" HorizontalAlignment="Left" Click="ExamPrevBtn_Click"/>
+                    <Button x:Name="AnswerSheetBtn" Content="答题卡" CornerRadius="8" HorizontalAlignment="Center" Click="AnswerSheetBtn_Click"/>
+                    <Button x:Name="ExamNextBtn" Content="下一题" Style="{StaticResource AccentButtonStyle}" MinWidth="108" CornerRadius="8" HorizontalAlignment="Right" Click="ExamNextBtn_Click"/>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 3. 主观题自评核对视图 -->
+        <Grid x:Name="SubjectiveView" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Grid Grid.Row="0" Padding="32,16,32,12">
+                <StackPanel Spacing="2">
+                    <TextBlock Text="主观题自评核对" FontSize="20" FontWeight="SemiBold"/>
+                    <TextBlock Text="客观题已自动判分；请对照参考答案为主观题选择得分，完成后生成成绩单。" FontSize="12.5" Opacity="0.72"/>
+                </StackPanel>
+                <Button Content="完成核对并出分" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Right" VerticalAlignment="Center" CornerRadius="8" Click="FinishSubjectiveBtn_Click"/>
+            </Grid>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="SubjectiveListPanel" MaxWidth="860" HorizontalAlignment="Stretch" Padding="32,8,32,36" Spacing="14"/>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- 4. 成绩单、薄弱点分析与逐题复盘视图（含完整解析） -->
+        <ScrollViewer x:Name="ResultReviewView" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+            <StackPanel MaxWidth="880" HorizontalAlignment="Stretch" Padding="32,20,32,40" Spacing="20">
+                <Grid>
+                    <Button x:Name="BackToHistoryBtn" Content="← 返回考试记录" Visibility="Collapsed" CornerRadius="8" HorizontalAlignment="Left" Click="BackToHistoryBtn_Click"/>
+                    <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+                        <Button Content="查看分数折线图" CornerRadius="8" Click="GoHistoryBtn_Click"/>
+                        <Button Content="再考一次" Style="{StaticResource AccentButtonStyle}" CornerRadius="8" Click="RetakeExamBtn_Click"/>
+                    </StackPanel>
+                </Grid>
+
+                <!-- 成绩英雄卡片 -->
+                <Border x:Name="ScoreHeroCard" CornerRadius="16" Padding="22" BorderThickness="1">
+                    <Grid ColumnSpacing="20">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="6">
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <TextBlock x:Name="EarnedScoreText" FontSize="42" FontWeight="Bold"/>
+                                <TextBlock x:Name="TotalScoreText" FontSize="18" Opacity="0.72" VerticalAlignment="Bottom" Margin="0,0,0,7"/>
+                                <Border x:Name="GradeBadgeBorder" CornerRadius="10" Padding="10,4" VerticalAlignment="Center">
+                                    <TextBlock x:Name="GradeBadgeText" FontSize="12.5" FontWeight="Bold" Foreground="White"/>
+                                </Border>
+                            </StackPanel>
+                            <TextBlock x:Name="ResultMetaText" FontSize="12.5" Opacity="0.72"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="22" VerticalAlignment="Center">
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="得分率" FontSize="11.5" Opacity="0.68" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="PctMetricText" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="答对" FontSize="11.5" Opacity="0.68" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="CorrectMetricText" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="答错" FontSize="11.5" Opacity="0.68" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="WrongMetricText" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                            <StackPanel HorizontalAlignment="Center">
+                                <TextBlock Text="用时" FontSize="11.5" Opacity="0.68" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="DurationMetricText" FontSize="18" FontWeight="Bold" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- 薄弱点分析卡片 -->
+                <Border x:Name="WeaknessCard" CornerRadius="14" Padding="18" BorderThickness="1">
+                    <StackPanel Spacing="14">
+                        <TextBlock Text="本次考试薄弱点分析" FontSize="16" FontWeight="SemiBold"/>
+                        <StackPanel x:Name="ChapterWeakPanel" Spacing="8"/>
+                        <StackPanel x:Name="TypePerfPanel" Orientation="Horizontal" Spacing="10"/>
+                        <StackPanel x:Name="WeakKpPanel" Spacing="6"/>
+
+                        <!-- AI 考后诊断 -->
+                        <Border x:Name="ExamAiPanel" CornerRadius="10" Padding="12">
+                            <StackPanel Spacing="8">
+                                <Grid>
+                                    <TextBlock Text="AI 考后薄弱点深度诊断" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <Button x:Name="RunExamAiBtn" Content="生成 AI 诊断建议" HorizontalAlignment="Right" CornerRadius="7" Click="RunExamAiBtn_Click"/>
+                                </Grid>
+                                <TextBlock x:Name="ExamAiOutputText" FontSize="13.5" LineHeight="22" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- 逐题复盘（此时完整显示解析） -->
+                <Grid>
+                    <TextBlock Text="试卷复盘（含完整答案与解析）" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                        <Button x:Name="FilterAllReviewBtn" Content="全部" CornerRadius="7" Click="ReviewFilterAll_Click"/>
+                        <Button x:Name="FilterWrongReviewBtn" Content="只看错题" CornerRadius="7" Click="ReviewFilterWrong_Click"/>
+                        <Button x:Name="FilterRightReviewBtn" Content="只看对题" CornerRadius="7" Click="ReviewFilterRight_Click"/>
+                    </StackPanel>
+                </Grid>
+
+                <StackPanel x:Name="ReviewListPanel" Spacing="14"/>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</Page>

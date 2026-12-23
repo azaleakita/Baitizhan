@@ -114,7 +114,15 @@ public sealed partial class MainWindow : Window
             NavView.MenuItems.Add(MakeNavItem("notes_board", "笔记", $"{store.NotedQuestions.Count} 条便签", "\uE70B"));
             NavView.MenuItems.Add(MakeNavItem("bank_search", "全册检索", "关键词查找", "\uE721"));
 
-            // 3. 分析与管理
+            // 3. 模拟考试
+            NavView.MenuItems.Add(new NavigationViewItemHeader { Content = "模拟考试" });
+            NavView.MenuItems.Add(MakeNavItem("exam_mode", "考试模式", "随机抽题组卷", "\uE70F"));
+            var examSub = store.ExamRecords.Count == 0
+                ? "暂无成绩记录"
+                : $"{store.ExamRecords.Count} 次 · 均分 {store.AverageExamPercentage ?? 0:0}%";
+            NavView.MenuItems.Add(MakeNavItem("exam_history", "考试记录", examSub, "\uE9D9"));
+
+            // 4. 分析与管理
             NavView.MenuItems.Add(new NavigationViewItemHeader { Content = "分析与管理" });
             NavView.MenuItems.Add(MakeNavItem("stats", "刷题记录", $"累计 {store.TotalAttempts} 次", "\uE9D2"));
             var aiSub = store.IsAutoDiagnosing
@@ -221,6 +229,14 @@ public sealed partial class MainWindow : Window
         else if (tag == "bank_search")
         {
             ContentFrame.Navigate(typeof(BankSearchPage));
+        }
+        else if (tag == "exam_mode")
+        {
+            ContentFrame.Navigate(typeof(ExamModePage));
+        }
+        else if (tag == "exam_history")
+        {
+            ContentFrame.Navigate(typeof(ExamHistoryPage));
         }
         else if (tag == "stats")
         {

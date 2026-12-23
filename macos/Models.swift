@@ -101,6 +101,41 @@ struct PracticeCheckpoint: Codable {
     var updatedAt: TimeInterval? = nil
 }
 
+struct ExamAnswerRecord: Codable, Hashable, Identifiable {
+    var id: Int { questionId }
+    let questionId: Int
+    let questionType: String
+    let chapterId: String
+    let chapterLabel: String
+    let knowledgePoint: String
+    let stem: String
+    let options: [QuestionOption]
+    let correctAnswer: String
+    var userAnswer: String
+    let explanation: String
+    var isCorrect: Bool
+    var scoreEarned: Double
+    let maxScore: Double
+}
+
+struct ExamSessionRecord: Codable, Identifiable, Hashable {
+    let id: String
+    let bankId: String
+    let bankName: String
+    let startedAt: TimeInterval
+    let finishedAt: TimeInterval
+    let durationSeconds: Int
+    let totalScore: Double
+    var earnedScore: Double
+    var percentage: Double
+    var correctCount: Int
+    var wrongCount: Int
+    let totalCount: Int
+    let typeConfig: [String: Int]
+    var answers: [ExamAnswerRecord]
+    var aiWeaknessAnalysis: String? = nil
+}
+
 struct ChapterMeta: Identifiable, Hashable {
     let id: String
     let label: String
@@ -181,6 +216,8 @@ enum SidebarDestination: Hashable {
     case slashFavorites
     case slashNoted
     case bankSearch
+    case examMode
+    case examHistory
     case stats
     case aiDiagnosis
     case importBank
@@ -314,6 +351,7 @@ final class ExamStore: ObservableObject {
     @Published var mastered: Set<Int> = []
     @Published var removedFromWrong: Set<Int> = []
     @Published var notes: [Int: String] = [:]
+    @Published var examRecords: [ExamSessionRecord] = []
 
     // 刷题偏好
     @Published var themeMode: AppThemeMode = .system {
@@ -460,6 +498,66 @@ final class ExamStore: ObservableObject {
 
     func bankQuestionsURL(_ bankId: String) -> URL {
         appSupportDir.appendingPathComponent("bank_\(bankId).json")
+    }
+
+    func examRecordsURL(_ bankId: String) -> URL {
+        appSupportDir.appendingPathComponent("exam_records_\(bankId).json")
+    }
+
+    func loadExamRecords(forBankId bankId: String) -> [ExamSessionRecord] {
+        guard !bankId.isEmpty else { return [] }
+        if bankId == activeBankId && !examRecords.isEmpty { return examRecords }
+        let url = examRecordsURL(bankId)
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([ExamSessionRecord].self, from: data) else {
+            return []
+        }
+        return decoded.sorted { $0.finishedAt < $1.finishedAt }
+    }
+
+    func saveExamRecord(_ record: ExamSessionRecord) {
+        guard !record.bankId.isEmpty else { return }
+        var list = (record.bankId == activeBankId) ? examRecords : loadExamRecords(forBankId: record.bankId)
+        if let idx = list.firstIndex(where: { $0.id == record.id }) {
+            list[idx] = record
+        } else {
+            list.append(record)
+        }
+        list.sort { $0.finishedAt < $1.finishedAt }
+        if let data = try? JSONEncoder().encode(list) {
+            try? data.write(to: examRecordsURL(record.bankId), options: .atomic)
+        }
+        if record.bankId == activeBankId {
+            examRecords = list
+        }
+        touchBankUpdated(record.bankId)
+    }
+
+    func updateExamAiAnalysis(recordId: String, bankId: String, analysis: String) {
+        var list = (bankId == activeBankId) ? examRecords : loadExamRecords(forBankId: bankId)
+        guard let idx = list.firstIndex(where: { $0.id == recordId }) else { return }
+        list[idx].aiWeaknessAnalysis = analysis
+        if let data = try? JSONEncoder().encode(list) {
+            try? data.write(to: examRecordsURL(bankId), options: .atomic)
+        }
+        if bankId == activeBankId {
+            examRecords = list
+        }
+        touchBankUpdated(bankId)
+    }
+
+    func deleteExamRecord(id: String) {
+        guard !activeBankId.isEmpty else { return }
+        examRecords.removeAll { $0.id == id }
+        if let data = try? JSONEncoder().encode(examRecords) {
+            try? data.write(to: examRecordsURL(activeBankId), options: .atomic)
+        }
+        touchBankUpdated(activeBankId)
+    }
+
+    var averageExamPercentage: Double? {
+        guard !examRecords.isEmpty else { return nil }
+        return examRecords.reduce(0.0) { $0 + $1.percentage } / Double(examRecords.count)
     }
 
     private var practiceCheckpoints: [String: PracticeCheckpoint] = [:]
@@ -629,6 +727,7 @@ final class ExamStore: ObservableObject {
             mastered = []
             removedFromWrong = []
             notes = [:]
+            examRecords = []
             lastAiReport = ""
             lastAiTime = ""
             singleMistakeCache = [:]
@@ -653,8 +752,15 @@ final class ExamStore: ObservableObject {
             saveBanksCatalog()
         }
 
-        // 加载该科目独立的学习记录、收藏、报告
+        // 加载该科目独立的学习记录、收藏、报告与考试记录
         loadPerBankState(targetId)
+        let recURL = examRecordsURL(targetId)
+        if let data = try? Data(contentsOf: recURL),
+           let decoded = try? JSONDecoder().decode([ExamSessionRecord].self, from: data) {
+            examRecords = decoded.sorted { $0.finishedAt < $1.finishedAt }
+        } else {
+            examRecords = []
+        }
         singleMistakeCache = [:]
         questionChats = [:]
         wrongsSinceLastAi = 0
@@ -1064,6 +1170,7 @@ final class ExamStore: ObservableObject {
         banks.remove(at: idx)
         saveBanksCatalog()
         try? FileManager.default.removeItem(at: bankQuestionsURL(bankId))
+        try? FileManager.default.removeItem(at: examRecordsURL(bankId))
         let ud = UserDefaults.standard
         ud.removeObject(forKey: "mac_history_\(bankId)")
         ud.removeObject(forKey: "mac_favorites_\(bankId)")

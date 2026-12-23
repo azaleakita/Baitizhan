@@ -510,6 +510,60 @@ public static class CloudDriveSyncService
         IngestCheckpoints(local.Checkpoints, localIdRemap);
         IngestCheckpoints(remote.Checkpoints, remoteIdRemap);
 
+        // 5. 合并历次模拟考试记录（按 record.Id 并集去重，按交卷时间升序）
+        var mergedExamRecords = new Dictionary<string, List<ExamSessionRecord>>();
+        foreach (var b in mergedBanks)
+        {
+            var localIds = localIdRemap.Where(kv => kv.Value == b.Id).Select(kv => kv.Key).ToList();
+            var remoteIds = remoteIdRemap.Where(kv => kv.Value == b.Id).Select(kv => kv.Key).ToList();
+            var byRecId = new Dictionary<string, ExamSessionRecord>();
+
+            void IngestRecords(Dictionary<string, List<ExamSessionRecord>>? map, List<string> ids)
+            {
+                if (map is null) return;
+                foreach (var srcId in ids)
+                {
+                    if (!map.TryGetValue(srcId, out var list)) continue;
+                    foreach (var r in list)
+                    {
+                        var norm = new ExamSessionRecord
+                        {
+                            Id = r.Id,
+                            BankId = b.Id,
+                            BankName = b.Name,
+                            StartedAt = r.StartedAt,
+                            FinishedAt = r.FinishedAt,
+                            DurationSeconds = r.DurationSeconds,
+                            TotalScore = r.TotalScore,
+                            EarnedScore = r.EarnedScore,
+                            Percentage = r.Percentage,
+                            CorrectCount = r.CorrectCount,
+                            WrongCount = r.WrongCount,
+                            TotalCount = r.TotalCount,
+                            TypeConfig = new Dictionary<string, int>(r.TypeConfig),
+                            Answers = new List<ExamAnswerRecord>(r.Answers),
+                            AiWeaknessAnalysis = r.AiWeaknessAnalysis
+                        };
+                        if (byRecId.TryGetValue(r.Id, out var existing))
+                        {
+                            if (string.IsNullOrEmpty(existing.AiWeaknessAnalysis) && !string.IsNullOrEmpty(norm.AiWeaknessAnalysis))
+                                byRecId[r.Id] = norm;
+                        }
+                        else
+                        {
+                            byRecId[r.Id] = norm;
+                        }
+                    }
+                }
+            }
+
+            IngestRecords(local.ExamRecords, localIds);
+            IngestRecords(remote.ExamRecords, remoteIds);
+
+            var sorted = byRecId.Values.OrderBy(r => r.FinishedAt).ToList();
+            if (sorted.Count > 0) mergedExamRecords[b.Id] = sorted;
+        }
+
         var remoteNewerGlobal = remote.UpdatedAt > local.UpdatedAt;
         var merged = new CloudSyncSnapshotDto
         {
@@ -520,6 +574,7 @@ public static class CloudDriveSyncService
             BankQuestions = mergedQuestions,
             BankStates = mergedStates,
             Checkpoints = mergedCheckpoints,
+            ExamRecords = mergedExamRecords.Count > 0 ? mergedExamRecords : null,
             DeletedBanks = mergedDeleted.Count > 0 ? mergedDeleted : null,
             AllShortAnswerMode = remoteNewerGlobal ? (remote.AllShortAnswerMode ?? local.AllShortAnswerMode) : local.AllShortAnswerMode,
             ShuffleOrder = remoteNewerGlobal ? (remote.ShuffleOrder ?? local.ShuffleOrder) : local.ShuffleOrder
@@ -556,6 +611,9 @@ public static class CloudDriveSyncService
                     kv.Value.ClearedAt
                 }),
             checkpoints = s.Checkpoints.OrderBy(kv => kv.Key, StringComparer.Ordinal)
+                .ToDictionary(kv => kv.Key, kv => kv.Value),
+            examRecords = (s.ExamRecords ?? new Dictionary<string, List<ExamSessionRecord>>())
+                .OrderBy(kv => kv.Key, StringComparer.Ordinal)
                 .ToDictionary(kv => kv.Key, kv => kv.Value),
             deletedBanks = (s.DeletedBanks ?? new Dictionary<string, double>()).OrderBy(kv => kv.Key, StringComparer.Ordinal)
                 .ToDictionary(kv => kv.Key, kv => kv.Value)

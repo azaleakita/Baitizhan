@@ -87,6 +87,19 @@ struct RootSplitView: View {
                         .tag(SidebarDestination.bankSearch)
                 }
 
+                Section("模拟考试") {
+                    sidebarRow(title: "考试模式", subtitle: "随机抽题组卷", icon: "pencil.and.list.clipboard")
+                        .tag(SidebarDestination.examMode)
+                    sidebarRow(
+                        title: "考试记录",
+                        subtitle: store.examRecords.isEmpty
+                            ? "暂无成绩记录"
+                            : String(format: "%d 次 · 均分 %.0f%%", store.examRecords.count, store.averageExamPercentage ?? 0),
+                        icon: "chart.xyaxis.line"
+                    )
+                        .tag(SidebarDestination.examHistory)
+                }
+
                 Section("分析与管理") {
                     sidebarRow(title: "刷题记录", subtitle: "累计 \(store.totalAttempts) 次", icon: "chart.bar")
                         .tag(SidebarDestination.stats)
@@ -281,6 +294,13 @@ struct RootSplitView: View {
             NotesBoardView()
         case .bankSearch:
             BankSearchView()
+        case .examMode:
+            ExamModeView(
+                onGoImport: { selection = .importBank },
+                onGoHistory: { selection = .examHistory }
+            )
+        case .examHistory:
+            ExamHistoryView { selection = .examMode }
         case .stats:
             StatsView { selection = .aiDiagnosis }
         case .aiDiagnosis:
