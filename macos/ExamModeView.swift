@@ -177,6 +177,8 @@ struct ExamModeView: View {
         .onChange(of: store.activeBankId) { _, _ in
             selectedChapterId = "ALL"
             phase = .setup
+            typeCounts = [:]
+            enabledTypes = Set(availableTypes)
             syncDefaultConfig()
         }
         .onChange(of: selectedChapterId) { _, _ in
@@ -307,25 +309,57 @@ struct ExamModeView: View {
 
                                     Spacer(minLength: 8)
 
-                                    // 抽题数量步进器
+                                    // 抽题数量：点击数字可快速选常用数量，Stepper 用 onIncrement/onDecrement 动态读取实时题池上限（彻底修复切换题库后 UIKit UIStepper 上限卡死在旧题库数值的 Bug）
                                     HStack(spacing: 6) {
                                         Text("抽取")
                                             .font(.caption)
                                             .foregroundStyle(palette.textSecondary)
                                             .fixedSize()
-                                        Text("\(cnt) 题")
-                                            .font(.callout.weight(.semibold).monospacedDigit())
-                                            .frame(minWidth: 44, alignment: .trailing)
-                                            .fixedSize()
-                                        Stepper("", value: Binding(
-                                            get: { cnt },
-                                            set: { newVal in
-                                                let clamped = max(0, min(avail, newVal))
-                                                typeCounts[t] = clamped
-                                                if clamped > 0 { enabledTypes.insert(t) }
+                                        Menu {
+                                            let presets = [0, 5, 10, 15, 20, 25, 30, 40, 50, 80, 100].filter { $0 <= avail }
+                                            ForEach(presets, id: \.self) { n in
+                                                Button("\(n) 题") {
+                                                    typeCounts[t] = n
+                                                    if n > 0 { enabledTypes.insert(t) }
+                                                }
                                             }
-                                        ), in: 0...avail)
+                                            if !presets.contains(avail) {
+                                                Button("全部（\(avail) 题）") {
+                                                    typeCounts[t] = avail
+                                                    if avail > 0 { enabledTypes.insert(t) }
+                                                }
+                                            }
+                                        } label: {
+                                            HStack(spacing: 2) {
+                                                Text("\(cnt) 题")
+                                                    .font(.callout.weight(.semibold).monospacedDigit())
+                                                    .lineLimit(1)
+                                                Image(systemName: "chevron.down")
+                                                    .font(.system(size: 8, weight: .semibold))
+                                                    .opacity(0.6)
+                                            }
+                                            .foregroundStyle(isOn ? palette.textPrimary : palette.textSecondary)
+                                            .frame(minWidth: 54, alignment: .trailing)
+                                            .fixedSize()
+                                        }
+                                        .disabled(!isOn)
+
+                                        Stepper("", onIncrement: {
+                                            let maxAvail = availableCount(for: t)
+                                            let cur = min(typeCounts[t] ?? 0, maxAvail)
+                                            if cur < maxAvail {
+                                                typeCounts[t] = cur + 1
+                                                enabledTypes.insert(t)
+                                            }
+                                        }, onDecrement: {
+                                            let maxAvail = availableCount(for: t)
+                                            let cur = min(typeCounts[t] ?? 0, maxAvail)
+                                            if cur > 0 {
+                                                typeCounts[t] = cur - 1
+                                            }
+                                        })
                                         .labelsHidden()
+                                        .id("\(store.activeBankId)|\(selectedChapterId)|\(t)|\(avail)")
                                         .disabled(!isOn)
                                     }
 
