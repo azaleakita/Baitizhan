@@ -185,6 +185,7 @@ struct SlashPracticeView: View {
     @State private var maxCombo: Int = 0
     @State private var slideForward: Bool = true
     @State private var showFilterPopover: Bool = false
+    @State private var showAnswerSheet: Bool = false
     @State private var showSummarySheet: Bool = false
     @State private var showResetWrongConfirm: Bool = false
     @State private var hoveredOptionKey: String? = nil
@@ -480,18 +481,24 @@ struct SlashPracticeView: View {
 
                                 Spacer()
 
-                                if !isCompactWidth {
-                                    #if os(macOS)
-                                    Text("触控板双指左右滑 / 鼠标拖拽 / ← → 切题")
-                                        .font(.caption)
-                                        .foregroundStyle(palette.textSecondary.opacity(0.75))
-                                    #else
-                                    Text("左右滑动 / 键盘 ← → 切题")
-                                        .font(.caption)
-                                        .foregroundStyle(palette.textSecondary.opacity(0.75))
-                                    #endif
-                                    Spacer()
+                                let queueAnsweredCount = queue.filter { sessionResult[$0.id] != nil }.count
+                                Button {
+                                    showAnswerSheet.toggle()
+                                } label: {
+                                    if isCompactWidth {
+                                        Label("答题卡", systemImage: "square.grid.3x3")
+                                    } else {
+                                        Label("答题卡 \(queueAnsweredCount)/\(queue.count)", systemImage: "square.grid.3x3")
+                                            .monospacedDigit()
+                                    }
                                 }
+                                .adaptiveGlassButton(prominent: false)
+                                .controlSize(.large)
+                                .popover(isPresented: $showAnswerSheet, arrowEdge: .top) {
+                                    answerSheetPopover
+                                }
+
+                                Spacer()
 
                                 Button {
                                     goNext()
@@ -630,7 +637,7 @@ struct SlashPracticeView: View {
         .onAppear {
             restoreOrBuildQueue()
             swipeController.start(
-                isBlocked: { showFilterPopover || showSummarySheet },
+                isBlocked: { showFilterPopover || showSummarySheet || showAnswerSheet },
                 onNext: { goNext() },
                 onPrev: { goPrev() }
             )
@@ -1346,6 +1353,119 @@ struct SlashPracticeView: View {
         .frame(maxWidth: isCompactWidth ? 360 : 390)
     }
 
+    // MARK: - Practice Answer Sheet Popover
+
+    private var answerSheetPopover: some View {
+        let rightCount = queue.filter { sessionResult[$0.id] == true }.count
+        let wrongCount = queue.filter { sessionResult[$0.id] == false }.count
+        let unansweredCount = max(0, queue.count - rightCount - wrongCount)
+        let columns = [GridItem(.adaptive(minimum: 42), spacing: 8)]
+
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("答题卡")
+                        .font(.headline)
+                    Text("点击题号快速跳转")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                HStack(spacing: 10) {
+                    HStack(spacing: 4) {
+                        Circle().fill(Color.green).frame(width: 8, height: 8)
+                        Text("对 \(rightCount)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(palette.textSecondary)
+                    }
+                    HStack(spacing: 4) {
+                        Circle().fill(Color.red).frame(width: 8, height: 8)
+                        Text("错 \(wrongCount)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(palette.textSecondary)
+                    }
+                    HStack(spacing: 4) {
+                        Circle().fill(palette.textSecondary.opacity(0.45)).frame(width: 8, height: 8)
+                        Text("未答 \(unansweredCount)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(palette.textSecondary)
+                    }
+                }
+            }
+
+            Divider()
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(Array(queue.enumerated()), id: \.offset) { idx, q in
+                            let res = sessionResult[q.id]
+                            let isCur = (idx == currentIndex)
+
+                            let fillColor: Color = {
+                                if isCur {
+                                    if res == true { return Color.green }
+                                    if res == false { return Color.red }
+                                    return Color.accentColor
+                                }
+                                if res == true { return palette.correctFill }
+                                if res == false { return palette.wrongFill }
+                                return palette.cardFill
+                            }()
+
+                            let textColor: Color = {
+                                if isCur { return .white }
+                                if res == true { return Color.green }
+                                if res == false { return Color.red }
+                                return palette.textSecondary
+                            }()
+
+                            let borderColor: Color = {
+                                if isCur {
+                                    if res == true { return Color.green }
+                                    if res == false { return Color.red }
+                                    return Color.accentColor
+                                }
+                                if res == true { return palette.correctBorder }
+                                if res == false { return palette.wrongBorder }
+                                return palette.cardBorder
+                            }()
+
+                            Button {
+                                jumpToQuestion(index: idx)
+                            } label: {
+                                Text("\(idx + 1)")
+                                    .font(.callout.weight(isCur ? .bold : (res != nil ? .semibold : .medium)).monospacedDigit())
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 36)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(fillColor)
+                                    )
+                                    .foregroundStyle(textColor)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(borderColor, lineWidth: isCur ? 2 : 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .id(idx)
+                        }
+                    }
+                    .padding(2)
+                }
+                .frame(maxHeight: isCompactWidth ? 420 : 340)
+                .onAppear {
+                    DispatchQueue.main.async {
+                        proxy.scrollTo(currentIndex, anchor: .center)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(width: isCompactWidth ? nil : 396)
+    }
+
     // MARK: - Summary Sheet
 
     private var summarySheet: some View {
@@ -1425,6 +1545,7 @@ struct SlashPracticeView: View {
         autoNextTask?.cancel()
         aiCoachTask?.cancel()
         followUpTask?.cancel()
+        showAnswerSheet = false
         aiCoachTip = ""
         aiCoachLoading = false
         followUpInput = ""
@@ -1479,6 +1600,7 @@ struct SlashPracticeView: View {
         autoNextTask?.cancel()
         aiCoachTask?.cancel()
         followUpTask?.cancel()
+        showAnswerSheet = false
         aiCoachTip = ""
         aiCoachLoading = false
         followUpInput = ""
@@ -1769,6 +1891,32 @@ struct SlashPracticeView: View {
                 store.runDiagnosisInBackground(markUnread: true)
             }
         }
+    }
+
+    private func jumpToQuestion(index: Int) {
+        guard index >= 0 && index < queue.count else { return }
+        showAnswerSheet = false
+        guard index != currentIndex else { return }
+        autoNextTask?.cancel()
+        feedbackTask?.cancel()
+        aiCoachTask?.cancel()
+        followUpTask?.cancel()
+        aiCoachTip = ""
+        aiCoachLoading = false
+        followUpInput = ""
+        followUpSending = false
+        slideForward = index > currentIndex
+        feedbackBannerVisible = false
+        focusedInput = nil
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+            currentIndex = index
+            freeInputText = ""
+        }
+        if let targetQ = currentQuestion, let cached = store.singleMistakeCache[targetQ.id] {
+            aiCoachTip = cached
+        }
+        syncNoteForCurrentQuestion()
+        saveCheckpoint()
     }
 
     private func goPrev() {

@@ -342,13 +342,19 @@
                         <TextBlock Text="上一题"/>
                     </StackPanel>
                 </Button>
-                <TextBlock
+                <Button
+                    x:Name="AnswerSheetBtn"
                     Grid.Column="1"
-                    Text="支持左右滑动 / ← → 切题 · 1–4 快捷作答"
-                    FontSize="12"
-                    Opacity="0.65"
                     HorizontalAlignment="Center"
-                    VerticalAlignment="Center"/>
+                    Padding="14,8"
+                    CornerRadius="8"
+                    Click="AnswerSheetBtn_Click"
+                    ToolTipService.ToolTip="展开答题卡，点击题号快速跳转（绿色=答对，红色=答错）">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE80A;" FontSize="13"/>
+                        <TextBlock x:Name="AnswerSheetBtnLabel" Text="答题卡"/>
+                    </StackPanel>
+                </Button>
                 <Button x:Name="NextBtn" Grid.Column="2" Style="{StaticResource AccentButtonStyle}" MinWidth="108" Padding="14,8" CornerRadius="8" Click="NextBtn_Click">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBlock x:Name="NextBtnLabel" Text="下一题"/>

@@ -246,6 +246,8 @@ public sealed partial class SlashPage : Page
             ResetWrongBtn.Visibility = (_scope.Mode == "wrong" && store.WrongQuestions.Count > 0) ? Visibility.Visible : Visibility.Collapsed;
             PrevBtn.IsEnabled = false;
             NextBtn.IsEnabled = false;
+            AnswerSheetBtn.IsEnabled = false;
+            AnswerSheetBtnLabel.Text = "答题卡";
 
             if (store.AllQuestions.Count == 0)
             {
@@ -434,6 +436,9 @@ public sealed partial class SlashPage : Page
         }
 
         // 底部导航按钮
+        var answeredInQueue = _queue.Count(item => _sessionResult.ContainsKey(item.Id));
+        AnswerSheetBtn.IsEnabled = true;
+        AnswerSheetBtnLabel.Text = $"答题卡 {answeredInQueue}/{_queue.Count}";
         PrevBtn.IsEnabled = _currentIndex > 0;
         NextBtn.IsEnabled = isRev;
         NextBtnLabel.Text = _currentIndex == _queue.Count - 1 ? "完成结算" : "下一题";
@@ -1179,6 +1184,176 @@ public sealed partial class SlashPage : Page
         if (CurrentQuestion is not { } q) return;
         var typed = (FreeInputBox.Text ?? "").Trim();
         FinalizeAnswer(q, false, string.IsNullOrEmpty(typed) ? "未记住" : typed);
+    }
+
+    private void JumpToQuestion(int index)
+    {
+        if (index < 0 || index >= _queue.Count) return;
+        if (index == _currentIndex) return;
+
+        FlushPendingNoteSave();
+        CancelAllAsyncTasks();
+        FollowUpInputBox.Text = "";
+        FreeInputBox.Text = "";
+        _followUpSending = false;
+        _notePanelExpanded = false;
+        FeedbackBanner.Visibility = Visibility.Collapsed;
+
+        var dir = index > _currentIndex ? 1 : -1;
+        _currentIndex = index;
+        SaveCheckpoint();
+        RenderCurrentQuestion(animateDirection: dir);
+    }
+
+    private void AnswerSheetBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_queue.Count == 0) return;
+
+        var pal = Palette;
+        var rightCnt = _queue.Count(q => _sessionResult.TryGetValue(q.Id, out var ok) && ok);
+        var wrongCnt = _queue.Count(q => _sessionResult.TryGetValue(q.Id, out var ok) && !ok);
+        var unansweredCnt = Math.Max(0, _queue.Count - rightCnt - wrongCnt);
+
+        var greenSolid = Color.FromArgb(255, 22, 163, 74);
+        var redSolid = Color.FromArgb(255, 220, 38, 38);
+
+        var root = new StackPanel { Width = 376, Spacing = 10 };
+
+        // Header + legend
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var titleStack = new StackPanel { Spacing = 1 };
+        titleStack.Children.Add(new TextBlock
+        {
+            Text = "答题卡",
+            FontSize = 15,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = pal.TextPrimary
+        });
+        titleStack.Children.Add(new TextBlock
+        {
+            Text = "点击题号快速跳转",
+            FontSize = 11.5,
+            Foreground = pal.TextSecondary
+        });
+        header.Children.Add(titleStack);
+
+        var legend = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
+        void AddLegend(SolidColorBrush dotBrush, string label)
+        {
+            var item = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            item.Children.Add(new Border
+            {
+                Width = 8,
+                Height = 8,
+                CornerRadius = new CornerRadius(4),
+                Background = dotBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            item.Children.Add(new TextBlock
+            {
+                Text = label,
+                FontSize = 11.5,
+                Foreground = pal.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            legend.Children.Add(item);
+        }
+        AddLegend(new SolidColorBrush(greenSolid), $"对 {rightCnt}");
+        AddLegend(new SolidColorBrush(redSolid), $"错 {wrongCnt}");
+        AddLegend(pal.CardBorder, $"未答 {unansweredCnt}");
+        Grid.SetColumn(legend, 1);
+        header.Children.Add(legend);
+        root.Children.Add(header);
+
+        // 7-column scrollable grid using lightweight Border tiles
+        const int cols = 7;
+        var grid = new Grid { ColumnSpacing = 7, RowSpacing = 7, Padding = new Thickness(0, 2, 4, 2) };
+        for (var c = 0; c < cols; c++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var rows = (_queue.Count + cols - 1) / cols;
+        for (var r = 0; r < rows; r++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+        var scroll = new ScrollViewer
+        {
+            MaxHeight = 340,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = grid
+        };
+
+        var flyout = new Flyout
+        {
+            Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.Top,
+            Content = root
+        };
+
+        for (var i = 0; i < _queue.Count; i++)
+        {
+            var idx = i;
+            var q = _queue[i];
+            var hasRes = _sessionResult.TryGetValue(q.Id, out var isRight);
+            var isCur = (i == _currentIndex);
+
+            SolidColorBrush bg;
+            SolidColorBrush border;
+            SolidColorBrush fg;
+            if (isCur)
+            {
+                bg = hasRes ? new SolidColorBrush(isRight ? greenSolid : redSolid) : pal.Accent;
+                border = bg;
+                fg = new SolidColorBrush(Colors.White);
+            }
+            else if (hasRes)
+            {
+                bg = isRight ? pal.CorrectFill : pal.WrongFill;
+                border = isRight ? pal.CorrectBorder : pal.WrongBorder;
+                fg = isRight ? pal.GreenText : pal.RedText;
+            }
+            else
+            {
+                bg = pal.CardFill;
+                border = pal.CardBorder;
+                fg = pal.TextSecondary;
+            }
+
+            var tile = new Border
+            {
+                Height = 34,
+                CornerRadius = new CornerRadius(8),
+                Background = bg,
+                BorderBrush = border,
+                BorderThickness = new Thickness(isCur ? 2 : 1),
+                Child = new TextBlock
+                {
+                    Text = (i + 1).ToString(),
+                    FontSize = 13.5,
+                    FontWeight = isCur
+                        ? Microsoft.UI.Text.FontWeights.Bold
+                        : (hasRes ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal),
+                    Foreground = fg,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            tile.Tapped += (_, _) =>
+            {
+                flyout.Hide();
+                JumpToQuestion(idx);
+            };
+            Grid.SetRow(tile, i / cols);
+            Grid.SetColumn(tile, i % cols);
+            grid.Children.Add(tile);
+        }
+
+        scroll.Loaded += (_, _) =>
+        {
+            var targetY = Math.Max(0, (_currentIndex / cols) * 41.0 - 120.0);
+            scroll.ChangeView(null, targetY, null, true);
+        };
+
+        root.Children.Add(scroll);
+        flyout.ShowAt(AnswerSheetBtn);
     }
 
     private void PrevBtn_Click(object sender, RoutedEventArgs e) => GoPrev();
