@@ -48,6 +48,7 @@ extension PracticeCheckpoint: Equatable {
         lhs.currentQuestionId == rhs.currentQuestionId &&
         lhs.currentIndex == rhs.currentIndex &&
         lhs.selectedType == rhs.selectedType &&
+        (lhs.selectedFrequency ?? "全部") == (rhs.selectedFrequency ?? "全部") &&
         lhs.sessionResult == rhs.sessionResult &&
         lhs.sessionChosen == rhs.sessionChosen &&
         lhs.sessionRevealed == rhs.sessionRevealed &&

@@ -534,6 +534,18 @@ public sealed class ExamStore
     public int RemainingCountForChapter(string chId) =>
         ActivePracticeQuestions.Count(q => q.ChapterId == chId);
 
+    public bool HasFrequencyTags =>
+        AllQuestions.Any(q => q.FrequencyLevel is not null);
+
+    public int TotalCountForFrequency(string freq) =>
+        AllQuestions.Count(q => q.MatchesFrequency(freq));
+
+    public int RemainingCountForFrequency(string freq) =>
+        ActivePracticeQuestions.Count(q => q.MatchesFrequency(freq));
+
+    public List<Question> PracticeQuestionsForFrequency(string freq) =>
+        ActivePracticeQuestions.Where(q => q.MatchesFrequency(freq)).ToList();
+
     // MARK: - Per-Question Notes
 
     public string GetNote(int qid) =>

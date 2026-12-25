@@ -167,11 +167,13 @@ struct SlashPracticeView: View {
     let baseQuestions: [Question]
     var isMasteredScope: Bool = false
     var isWrongScope: Bool = false
+    var lockedFrequency: String? = nil
     let onGoAi: () -> Void
     var onGoImport: (() -> Void)? = nil
     var onGoSettings: (() -> Void)? = nil
 
     @State private var selectedType: String = "全部"
+    @State private var selectedFrequency: String = "全部"
     @State private var queue: [Question] = []
     @State private var currentIndex: Int = 0
     @State private var sessionResult: [Int: Bool] = [:]
@@ -219,6 +221,38 @@ struct SlashPracticeView: View {
     private var isTypingInInput: Bool { focusedInput != nil }
 
     private let typeFilters = ["全部", "单选题", "多选题", "判断题", "填空题", "简答题"]
+    private let frequencyFilters: [(key: String, label: String)] = [
+        ("全部", "全部考频"),
+        ("高频", "高频"),
+        ("高中频", "高+中频"),
+        ("中频", "中频"),
+        ("低频", "低频"),
+    ]
+
+    private var hasFrequencyInScope: Bool {
+        lockedFrequency == nil && baseQuestions.contains { $0.frequencyLevel != nil }
+    }
+
+    private func frequencyBadgeColor(for tag: String) -> Color {
+        if tag.contains("高频") { return Color.orange }
+        if tag.contains("中频") { return Color.blue }
+        return Color.teal
+    }
+
+    private var navTitleText: String {
+        if isMasteredScope { return "已掌握" }
+        if isWrongScope { return "错题本" }
+        if let freq = lockedFrequency {
+            switch freq {
+            case "高频": return "高频题"
+            case "中频": return "中频题"
+            case "低频": return "低频题"
+            case "高中频": return "高+中频冲刺"
+            default: return "\(freq)题"
+            }
+        }
+        return "百题斩"
+    }
 
     @Environment(\.colorScheme) private var colorScheme
     #if !os(macOS)
@@ -261,6 +295,25 @@ struct SlashPracticeView: View {
                             .font(.subheadline)
                             .foregroundStyle(palette.textSecondary)
                             .lineLimit(1)
+
+                        if !q.tag.isEmpty {
+                            let badgeColor = frequencyBadgeColor(for: q.tag)
+                            Text(q.tag)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(badgeColor)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(badgeColor.opacity(0.14)))
+                        }
+
+                        if lockedFrequency == nil && selectedFrequency != "全部" {
+                            Text(selectedFrequency == "高中频" ? "仅看高+中频" : "仅看\(selectedFrequency)")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(palette.textSecondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        }
 
                         if store.allShortAnswerMode {
                             Text("全简答")
@@ -498,7 +551,7 @@ struct SlashPracticeView: View {
             }
         }
         .background(palette.canvas)
-        .navigationTitle(isMasteredScope ? "已掌握" : (isWrongScope ? "错题本" : "百题斩"))
+        .navigationTitle(navTitleText)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 if let q = currentQuestion {
@@ -1180,6 +1233,38 @@ struct SlashPracticeView: View {
                 }
             }
 
+            if hasFrequencyInScope {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("考频筛选")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                        ForEach(frequencyFilters, id: \.key) { item in
+                            let isSelected = selectedFrequency == item.key
+                            let cnt = baseQuestions.filter { $0.matchesFrequency(item.key) }.count
+                            Button {
+                                selectedFrequency = item.key
+                                rebuildQueue()
+                            } label: {
+                                Text("\(item.label) (\(cnt))")
+                                    .font(.caption.weight(isSelected ? .semibold : .regular))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(isSelected ? frequencyBadgeColor(for: item.key == "全部" ? "" : item.key) : Color.primary.opacity(0.08))
+                                    )
+                                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(cnt == 0 && item.key != "全部")
+                        }
+                    }
+                }
+            }
+
             Divider()
 
             VStack(alignment: .leading, spacing: 8) {
@@ -1317,6 +1402,7 @@ struct SlashPracticeView: View {
             currentQuestionId: currentQuestion?.id ?? queue[0].id,
             currentIndex: currentIndex,
             selectedType: selectedType,
+            selectedFrequency: selectedFrequency,
             sessionResult: sessionResult,
             sessionChosen: sessionChosen,
             sessionRevealed: Array(sessionRevealed),
@@ -1347,8 +1433,14 @@ struct SlashPracticeView: View {
 
         if let cp = store.practiceCheckpoint(for: scopeKey) {
             selectedType = cp.selectedType
+            if lockedFrequency != nil || !baseQuestions.contains(where: { $0.frequencyLevel != nil }) {
+                selectedFrequency = "全部"
+            } else {
+                selectedFrequency = cp.selectedFrequency ?? "全部"
+            }
             let eligible = baseQuestions.filter { q in
-                selectedType == "全部" || q.type == selectedType
+                (selectedType == "全部" || q.type == selectedType)
+                && (lockedFrequency != nil || q.matchesFrequency(selectedFrequency))
             }
             let byId = Dictionary(uniqueKeysWithValues: eligible.map { ($0.id, $0) })
             var restored = cp.queueIds.compactMap { byId[$0] }
@@ -1379,6 +1471,7 @@ struct SlashPracticeView: View {
         }
 
         selectedType = "全部"
+        selectedFrequency = "全部"
         rebuildQueue(persistCheckpoint: persistIfRebuilt)
     }
 
@@ -1392,7 +1485,8 @@ struct SlashPracticeView: View {
         followUpSending = false
         focusedInput = nil
         var list = custom ?? baseQuestions.filter { q in
-            selectedType == "全部" || q.type == selectedType
+            (selectedType == "全部" || q.type == selectedType)
+            && (lockedFrequency != nil || q.matchesFrequency(selectedFrequency))
         }
         if store.shuffleOrder { list.shuffle() }
         queue = list

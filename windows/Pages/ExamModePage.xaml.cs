@@ -18,6 +18,8 @@ public sealed partial class ExamModePage : Page
     };
 
     private string _selectedChapterId = "ALL";
+    private string _selectedFrequency = "ALL";
+    private bool _suppressFreqEvents;
     private readonly HashSet<string> _enabledTypes = new() { "单选题", "多选题", "判断题" };
     private readonly Dictionary<string, int> _typeCounts = new();
     private readonly Dictionary<string, double> _typePoints = new(DefaultPoints);
@@ -82,10 +84,17 @@ public sealed partial class ExamModePage : Page
         ResultReviewView.Visibility = phase == "result" ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private List<Question> PoolQuestions() =>
+    private List<Question> ChapterPoolQuestions() =>
         _selectedChapterId == "ALL"
             ? App.Store.AllQuestions
             : App.Store.AllQuestions.Where(q => q.ChapterId == _selectedChapterId).ToList();
+
+    private List<Question> PoolQuestions()
+    {
+        var baseList = ChapterPoolQuestions();
+        if (_selectedFrequency == "ALL" || !App.Store.HasFrequencyTags) return baseList;
+        return baseList.Where(q => q.MatchesFrequency(_selectedFrequency)).ToList();
+    }
 
     private int AvailableCount(string type) => PoolQuestions().Count(q => q.Type == type);
     private List<string> AvailableTypes() => AllTypeOrder.Where(t => AvailableCount(t) > 0).ToList();
@@ -109,6 +118,8 @@ public sealed partial class ExamModePage : Page
             ChapterScopeCombo.Items.Add(new ComboBoxItem { Content = $"{ch.Label}（{ch.Count} 题）", Tag = ch.Id });
         ChapterScopeCombo.SelectedIndex = 0;
         _selectedChapterId = "ALL";
+        _selectedFrequency = "ALL";
+        RefreshFrequencyCombo();
 
         var avail = AvailableTypes();
         if (!_enabledTypes.Any(avail.Contains))
@@ -382,11 +393,57 @@ public sealed partial class ExamModePage : Page
     private void Preset100_Click(object sender, RoutedEventArgs e) { ApplyPreset(100); RenderSetupRows(); }
     private void PresetAll_Click(object sender, RoutedEventArgs e) { ApplyPreset(PoolQuestions().Count); RenderSetupRows(); }
 
+    private void RefreshFrequencyCombo()
+    {
+        var store = App.Store;
+        if (!store.HasFrequencyTags)
+        {
+            FreqScopeRow.Visibility = Visibility.Collapsed;
+            _selectedFrequency = "ALL";
+            return;
+        }
+        FreqScopeRow.Visibility = Visibility.Visible;
+        var baseList = ChapterPoolQuestions();
+        _suppressFreqEvents = true;
+        FreqScopeCombo.Items.Clear();
+        (string Tag, string Text)[] items =
+        {
+            ("ALL", $"全部考频（{baseList.Count} 题）"),
+            ("高频", $"仅高频题（{baseList.Count(q => q.MatchesFrequency("高频"))} 题）"),
+            ("高中频", $"高频 + 中频（{baseList.Count(q => q.MatchesFrequency("高中频"))} 题）"),
+            ("中频", $"仅中频题（{baseList.Count(q => q.MatchesFrequency("中频"))} 题）"),
+            ("低频", $"仅低频题（{baseList.Count(q => q.MatchesFrequency("低频"))} 题）"),
+        };
+        var selIdx = 0;
+        for (var i = 0; i < items.Length; i++)
+        {
+            FreqScopeCombo.Items.Add(new ComboBoxItem { Content = items[i].Text, Tag = items[i].Tag });
+            if (items[i].Tag == _selectedFrequency) selIdx = i;
+        }
+        FreqScopeCombo.SelectedIndex = selIdx;
+        _suppressFreqEvents = false;
+    }
+
     private void ChapterScopeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (ChapterScopeCombo.SelectedItem is ComboBoxItem ci && ci.Tag is string cid)
         {
             _selectedChapterId = cid;
+            RefreshFrequencyCombo();
+            RenderSetupRows();
+        }
+    }
+
+    private void FreqScopeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressFreqEvents) return;
+        if (FreqScopeCombo.SelectedItem is ComboBoxItem ci && ci.Tag is string freq)
+        {
+            _selectedFrequency = freq;
+            _typeCounts.Clear();
+            _enabledTypes.Clear();
+            foreach (var t in AvailableTypes()) _enabledTypes.Add(t);
+            ApplyPreset(Math.Min(30, PoolQuestions().Count));
             RenderSetupRows();
         }
     }

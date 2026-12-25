@@ -74,6 +74,38 @@ struct RootSplitView: View {
                     }
                 }
 
+                if store.hasFrequencyTags {
+                    Section("按考频刷题") {
+                        sidebarRow(
+                            title: "高频题",
+                            subtitle: "待刷 \(store.remainingCountForFrequency("高频")) / \(store.totalCountForFrequency("高频")) 题",
+                            icon: "flame.fill"
+                        )
+                        .tag(SidebarDestination.slashFrequency("高频"))
+
+                        sidebarRow(
+                            title: "中频题",
+                            subtitle: "待刷 \(store.remainingCountForFrequency("中频")) / \(store.totalCountForFrequency("中频")) 题",
+                            icon: "bolt.fill"
+                        )
+                        .tag(SidebarDestination.slashFrequency("中频"))
+
+                        sidebarRow(
+                            title: "低频题",
+                            subtitle: "待刷 \(store.remainingCountForFrequency("低频")) / \(store.totalCountForFrequency("低频")) 题",
+                            icon: "leaf.fill"
+                        )
+                        .tag(SidebarDestination.slashFrequency("低频"))
+
+                        sidebarRow(
+                            title: "高+中频冲刺",
+                            subtitle: "待刷 \(store.remainingCountForFrequency("高中频")) / \(store.totalCountForFrequency("高中频")) 题",
+                            icon: "scope"
+                        )
+                        .tag(SidebarDestination.slashFrequency("高中频"))
+                    }
+                }
+
                 Section("错题与掌握") {
                     sidebarRow(title: "错题本", subtitle: "\(store.wrongQuestions.count) 题", icon: "exclamationmark.triangle")
                         .tag(SidebarDestination.slashWrong)
@@ -171,6 +203,8 @@ struct RootSplitView: View {
                                     store.selectBank(bank.id)
                                     if case .slashChapter = selection {
                                         selection = .slashAll
+                                    } else if case .slashFrequency = selection, !store.hasFrequencyTags {
+                                        selection = .slashAll
                                     }
                                     showBankSwitcher = false
                                 } label: {
@@ -260,6 +294,24 @@ struct RootSplitView: View {
             SlashPracticeView(
                 scopeTitle: "\(store.activeBank.name) · \(title)",
                 baseQuestions: store.activePracticeQuestions.filter { $0.chapterId == chId },
+                onGoAi: { selection = .aiDiagnosis },
+                onGoImport: { selection = .importBank },
+                onGoSettings: { selection = .settings }
+            )
+        case .slashFrequency(let freq):
+            let title: String = {
+                switch freq {
+                case "高频": return "高频题"
+                case "中频": return "中频题"
+                case "低频": return "低频题"
+                case "高中频": return "高+中频冲刺"
+                default: return "\(freq)题"
+                }
+            }()
+            SlashPracticeView(
+                scopeTitle: "\(store.activeBank.name) · \(title)",
+                baseQuestions: store.practiceQuestionsForFrequency(freq),
+                lockedFrequency: freq,
                 onGoAi: { selection = .aiDiagnosis },
                 onGoImport: { selection = .importBank },
                 onGoSettings: { selection = .settings }

@@ -34,6 +34,7 @@ struct ExamModeView: View {
 
     @State private var phase: Phase = .setup
     @State private var selectedChapterId: String = "ALL"
+    @State private var selectedFrequency: String = "ALL"
     @State private var enabledTypes: Set<String> = ["单选题", "多选题", "判断题"]
     @State private var typeCounts: [String: Int] = [:]
     @State private var typePoints: [String: Double] = [
@@ -64,9 +65,15 @@ struct ExamModeView: View {
 
     private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    private var poolQuestions: [Question] {
+    private var chapterPoolQuestions: [Question] {
         if selectedChapterId == "ALL" { return store.allQuestions }
         return store.allQuestions.filter { $0.chapterId == selectedChapterId }
+    }
+
+    private var poolQuestions: [Question] {
+        let base = chapterPoolQuestions
+        if selectedFrequency == "ALL" || !store.hasFrequencyTags { return base }
+        return base.filter { $0.matchesFrequency(selectedFrequency) }
     }
 
     private func availableCount(for type: String) -> Int {
@@ -176,6 +183,7 @@ struct ExamModeView: View {
         .onAppear { syncDefaultConfig() }
         .onChange(of: store.activeBankId) { _, _ in
             selectedChapterId = "ALL"
+            selectedFrequency = "ALL"
             phase = .setup
             typeCounts = [:]
             enabledTypes = Set(availableTypes)
@@ -183,6 +191,11 @@ struct ExamModeView: View {
         }
         .onChange(of: selectedChapterId) { _, _ in
             clampCountsToPool()
+        }
+        .onChange(of: selectedFrequency) { _, _ in
+            typeCounts = [:]
+            enabledTypes = Set(availableTypes)
+            syncDefaultConfig()
         }
         .onReceive(clock) { _ in
             if case .taking = phase {
@@ -359,7 +372,7 @@ struct ExamModeView: View {
                                             }
                                         })
                                         .labelsHidden()
-                                        .id("\(store.activeBankId)|\(selectedChapterId)|\(t)|\(avail)")
+                                        .id("\(store.activeBankId)|\(selectedChapterId)|\(selectedFrequency)|\(t)|\(avail)")
                                         .disabled(!isOn)
                                     }
 
@@ -447,6 +460,24 @@ struct ExamModeView: View {
                                 }
                                 .labelsHidden()
                                 .fixedSize(horizontal: true, vertical: false)
+                            }
+
+                            if store.hasFrequencyTags {
+                                HStack {
+                                    Text("抽题考频范围")
+                                        .font(.callout)
+                                    Spacer()
+                                    Picker("", selection: $selectedFrequency) {
+                                        let base = chapterPoolQuestions
+                                        Text("全部考频（\(base.count) 题）").tag("ALL")
+                                        Text("仅高频题（\(base.filter { $0.matchesFrequency("高频") }.count) 题）").tag("高频")
+                                        Text("高频 + 中频（\(base.filter { $0.matchesFrequency("高中频") }.count) 题）").tag("高中频")
+                                        Text("仅中频题（\(base.filter { $0.matchesFrequency("中频") }.count) 题）").tag("中频")
+                                        Text("仅低频题（\(base.filter { $0.matchesFrequency("低频") }.count) 题）").tag("低频")
+                                    }
+                                    .labelsHidden()
+                                    .fixedSize(horizontal: true, vertical: false)
+                                }
                             }
 
                             HStack {

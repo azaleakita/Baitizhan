@@ -106,6 +106,16 @@ public sealed partial class MainWindow : Window
                 NavView.MenuItems.Add(MakeNavItem($"ch:{ch.Id}", ch.Label, sub, ch.Glyph));
             }
 
+            // 1.5 按考频刷题（当前题库包含考频标签时自动显示）
+            if (store.HasFrequencyTags)
+            {
+                NavView.MenuItems.Add(new NavigationViewItemHeader { Content = "按考频刷题" });
+                NavView.MenuItems.Add(MakeNavItem("freq:高频", "高频题", $"待刷 {store.RemainingCountForFrequency("高频")} / {store.TotalCountForFrequency("高频")} 题", "\uE945"));
+                NavView.MenuItems.Add(MakeNavItem("freq:中频", "中频题", $"待刷 {store.RemainingCountForFrequency("中频")} / {store.TotalCountForFrequency("中频")} 题", "\uE9D9"));
+                NavView.MenuItems.Add(MakeNavItem("freq:低频", "低频题", $"待刷 {store.RemainingCountForFrequency("低频")} / {store.TotalCountForFrequency("低频")} 题", "\uE8F1"));
+                NavView.MenuItems.Add(MakeNavItem("freq:高中频", "高+中频冲刺", $"待刷 {store.RemainingCountForFrequency("高中频")} / {store.TotalCountForFrequency("高中频")} 题", "\uE70F"));
+            }
+
             // 2. 错题与掌握
             NavView.MenuItems.Add(new NavigationViewItemHeader { Content = "错题与掌握" });
             NavView.MenuItems.Add(MakeNavItem("slash_wrong", "错题本", $"{store.WrongQuestions.Count} 题", "\uE7BA"));
@@ -209,6 +219,19 @@ public sealed partial class MainWindow : Window
             var chId = tag[3..];
             var label = store.ActiveChapters.FirstOrDefault(c => c.Id == chId)?.Label ?? chId;
             ContentFrame.Navigate(typeof(SlashPage), new SlashScopeArgs($"{store.ActiveBank.Name} · {label}", "chapter", chId, false));
+        }
+        else if (tag.StartsWith("freq:"))
+        {
+            var freq = tag[5..];
+            var title = freq switch
+            {
+                "高频" => "高频题",
+                "中频" => "中频题",
+                "低频" => "低频题",
+                "高中频" => "高+中频冲刺",
+                _ => $"{freq}题"
+            };
+            ContentFrame.Navigate(typeof(SlashPage), new SlashScopeArgs($"{store.ActiveBank.Name} · {title}", "frequency", freq, false));
         }
         else if (tag == "slash_wrong")
         {

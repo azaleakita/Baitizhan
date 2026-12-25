@@ -13,7 +13,8 @@
         <Border Grid.Row="0" BorderThickness="0,0,0,1" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" Padding="28,14">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="260"/>
+                    <ColumnDefinition Width="240"/>
+                    <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
@@ -21,9 +22,10 @@
                 </Grid.ColumnDefinitions>
 
                 <TextBox x:Name="SearchBox" PlaceholderText="搜索题干、答案、知识点或解析..." TextChanged="FilterChanged"/>
-                <ComboBox x:Name="ChapterCombo" Grid.Column="1" Width="180" SelectionChanged="ChapterCombo_SelectionChanged"/>
-                <CheckBox x:Name="OnlyWrongCheck" Grid.Column="2" Content="仅看错题/重点" Checked="CheckChanged" Unchecked="CheckChanged" VerticalAlignment="Center"/>
-                <TextBlock x:Name="CountText" Grid.Column="4" FontSize="13" Opacity="0.72" VerticalAlignment="Center"/>
+                <ComboBox x:Name="ChapterCombo" Grid.Column="1" Width="170" SelectionChanged="ChapterCombo_SelectionChanged"/>
+                <ComboBox x:Name="FreqCombo" Grid.Column="2" Width="120" Visibility="Collapsed" SelectionChanged="FreqCombo_SelectionChanged"/>
+                <CheckBox x:Name="OnlyWrongCheck" Grid.Column="3" Content="仅看错题/重点" Checked="CheckChanged" Unchecked="CheckChanged" VerticalAlignment="Center"/>
+                <TextBlock x:Name="CountText" Grid.Column="5" FontSize="13" Opacity="0.72" VerticalAlignment="Center"/>
             </Grid>
         </Border>
 

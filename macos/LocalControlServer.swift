@@ -659,6 +659,7 @@ final class LocalControlServer: @unchecked Sendable {
         switch nav {
         case .slashAll: return "all"
         case .slashChapter(let id, _): return "chapter:\(id)"
+        case .slashFrequency(let freq): return "frequency:\(freq)"
         case .slashWrong: return "wrong"
         case .slashMastered: return "mastered"
         case .slashFavorites: return "favorites"

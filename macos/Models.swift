@@ -34,6 +34,22 @@ struct Question: Codable, Identifiable, Hashable {
         (type == "单选题" || type == "多选题") && !options.isEmpty
     }
 
+    /// 归一化考频等级（"高频" / "中频" / "低频" / nil），支持 "低频·易错" 等复合标签
+    var frequencyLevel: String? {
+        if tag.contains("高频") { return "高频" }
+        if tag.contains("中频") { return "中频" }
+        if tag.contains("低频") { return "低频" }
+        return nil
+    }
+
+    /// 判断是否匹配给定考频筛选项（"全部" / "高频" / "高中频" / "中频" / "低频"）
+    func matchesFrequency(_ filter: String) -> Bool {
+        if filter == "全部" || filter == "ALL" || filter.isEmpty { return true }
+        guard let lvl = frequencyLevel else { return false }
+        if filter == "高中频" { return lvl == "高频" || lvl == "中频" }
+        return lvl == filter
+    }
+
     /// 全简答题模式下的标准答案：提取正确选项的实际文本内容（多选用「；」拼接）
     var shortAnswerText: String {
         guard isChoiceQuestion else { return answer }
@@ -93,6 +109,7 @@ struct PracticeCheckpoint: Codable {
     var currentQuestionId: Int
     var currentIndex: Int
     var selectedType: String
+    var selectedFrequency: String? = nil
     var sessionResult: [Int: Bool]
     var sessionChosen: [Int: String]
     var sessionRevealed: [Int]
@@ -211,6 +228,7 @@ enum AppThemeMode: String, CaseIterable, Identifiable {
 enum SidebarDestination: Hashable {
     case slashAll
     case slashChapter(String, String)
+    case slashFrequency(String)
     case slashWrong
     case slashMastered
     case slashFavorites
@@ -1432,6 +1450,22 @@ final class ExamStore: ObservableObject {
 
     func countForChapter(_ chId: String) -> Int {
         allQuestions.filter { $0.chapterId == chId }.count
+    }
+
+    var hasFrequencyTags: Bool {
+        allQuestions.contains { $0.frequencyLevel != nil }
+    }
+
+    func totalCountForFrequency(_ freq: String) -> Int {
+        allQuestions.filter { $0.matchesFrequency(freq) }.count
+    }
+
+    func remainingCountForFrequency(_ freq: String) -> Int {
+        activePracticeQuestions.filter { $0.matchesFrequency(freq) }.count
+    }
+
+    func practiceQuestionsForFrequency(_ freq: String) -> [Question] {
+        activePracticeQuestions.filter { $0.matchesFrequency(freq) }
     }
 
     func buildDiagnosisPrompt() -> String {

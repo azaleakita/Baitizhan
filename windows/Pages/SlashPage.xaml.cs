@@ -20,7 +20,12 @@ public sealed partial class SlashPage : Page
 {
     private SlashScopeArgs _scope = new("全部题目", "all", null, false);
     private string _selectedType = "全部";
+    private string _selectedFrequency = "全部";
     private readonly string[] _typeFilters = { "全部", "单选题", "多选题", "判断题", "填空题", "简答题" };
+    private readonly (string Key, string Label)[] _freqFilters =
+    {
+        ("全部", "全部考频"), ("高频", "高频"), ("高中频", "高+中频"), ("中频", "中频"), ("低频", "低频")
+    };
 
     private List<Question> _queue = new();
     private int _currentIndex;
@@ -91,6 +96,7 @@ public sealed partial class SlashPage : Page
         IEnumerable<Question> src = _scope.Mode switch
         {
             "chapter" => store.ActivePracticeQuestions.Where(q => q.ChapterId == _scope.ChapterId),
+            "frequency" => store.PracticeQuestionsForFrequency(_scope.ChapterId ?? "全部"),
             "wrong" => store.WrongQuestions,
             "mastered" => store.MasteredQuestions,
             "fav" => store.FavoriteQuestions,
@@ -104,6 +110,8 @@ public sealed partial class SlashPage : Page
         var store = App.Store;
         IEnumerable<Question> src = LoadScopeBaseQuestions();
         if (_selectedType != "全部") src = src.Where(q => q.Type == _selectedType);
+        if (_scope.Mode != "frequency" && _selectedFrequency != "全部")
+            src = src.Where(q => q.MatchesFrequency(_selectedFrequency));
         var list = src.ToList();
         if (store.Prefs.ShuffleOrder)
         {
@@ -126,6 +134,7 @@ public sealed partial class SlashPage : Page
             CurrentQuestionId = CurrentQuestion?.Id ?? _queue[0].Id,
             CurrentIndex = _currentIndex,
             SelectedType = _selectedType,
+            SelectedFrequency = _selectedFrequency,
             SessionResult = new Dictionary<int, bool>(_sessionResult),
             SessionChosen = new Dictionary<int, string>(_sessionChosen),
             SessionRevealed = _sessionRevealed.ToList(),
@@ -144,8 +153,14 @@ public sealed partial class SlashPage : Page
         if (cp is not null)
         {
             _selectedType = string.IsNullOrEmpty(cp.SelectedType) ? "全部" : cp.SelectedType;
-            var eligible = LoadScopeBaseQuestions()
-                .Where(q => _selectedType == "全部" || q.Type == _selectedType)
+            var baseList = LoadScopeBaseQuestions();
+            if (_scope.Mode == "frequency" || !baseList.Any(q => q.FrequencyLevel is not null))
+                _selectedFrequency = "全部";
+            else
+                _selectedFrequency = string.IsNullOrEmpty(cp.SelectedFrequency) ? "全部" : cp.SelectedFrequency;
+            var eligible = baseList
+                .Where(q => (_selectedType == "全部" || q.Type == _selectedType)
+                    && (_scope.Mode == "frequency" || q.MatchesFrequency(_selectedFrequency)))
                 .ToList();
             var byId = eligible.ToDictionary(q => q.Id);
             var restored = new List<Question>();
@@ -183,6 +198,7 @@ public sealed partial class SlashPage : Page
         }
 
         _selectedType = "全部";
+        _selectedFrequency = "全部";
         RebuildQueue(custom: null, persistCheckpoint: persistIfRebuilt);
     }
 
@@ -299,7 +315,11 @@ public sealed partial class SlashPage : Page
         var typeBadge = (allShort && q.IsChoiceQuestion) ? $"简答题（原{q.Type}）" : effType;
 
         // 辅助信息行
-        MetaLeftText.Text = $"{_currentIndex + 1} / {_queue.Count}  ·  {q.ChapterLabel}  ·  {typeBadge}";
+        var freqSuffix = !string.IsNullOrEmpty(q.Tag) ? $"  ·  {q.Tag}" : "";
+        var filterSuffix = (_scope.Mode != "frequency" && _selectedFrequency != "全部")
+            ? (_selectedFrequency == "高中频" ? "  ·  仅看高+中频" : $"  ·  仅看{_selectedFrequency}")
+            : "";
+        MetaLeftText.Text = $"{_currentIndex + 1} / {_queue.Count}  ·  {q.ChapterLabel}  ·  {typeBadge}{freqSuffix}{filterSuffix}";
         MetaLeftText.Foreground = pal.TextSecondary;
         var slashed = _sessionResult.Values.Count(v => v);
         SlashedCountText.Text = $"已斩 {slashed}";
@@ -977,6 +997,39 @@ public sealed partial class SlashPage : Page
             grid.Children.Add(btn);
         }
         root.Children.Add(grid);
+
+        // 考频筛选（仅当当前范围含考频标签且未锁定考频时展示）
+        var baseForFreq = LoadScopeBaseQuestions();
+        if (_scope.Mode != "frequency" && baseForFreq.Any(q => q.FrequencyLevel is not null))
+        {
+            root.Children.Add(new TextBlock { Text = "考频筛选", FontSize = 12.5, Opacity = 0.72 });
+            var fGrid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+            for (var c = 0; c < 3; c++) fGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            for (var r = 0; r < 2; r++) fGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (var i = 0; i < _freqFilters.Length; i++)
+            {
+                var (fkey, flabel) = _freqFilters[i];
+                var cnt = baseForFreq.Count(q => q.MatchesFrequency(fkey));
+                var fb = new Button
+                {
+                    Content = $"{flabel} ({cnt})",
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    CornerRadius = new CornerRadius(7),
+                    IsEnabled = cnt > 0 || fkey == "全部",
+                    Style = fkey == _selectedFrequency ? (Style)Application.Current.Resources["AccentButtonStyle"] : null
+                };
+                fb.Click += (_, _) =>
+                {
+                    _selectedFrequency = fkey;
+                    flyout.Hide();
+                    RebuildQueue();
+                };
+                Grid.SetRow(fb, i / 3);
+                Grid.SetColumn(fb, i % 3);
+                fGrid.Children.Add(fb);
+            }
+            root.Children.Add(fGrid);
+        }
 
         // 背景主题（2x2 网格：跟随系统 / 深色 / 浅色 / 护眼米色）
         root.Children.Add(new TextBlock { Text = "背景主题", FontSize = 12.5, Opacity = 0.72 });

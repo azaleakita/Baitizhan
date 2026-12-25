@@ -54,6 +54,10 @@
                             <TextBlock Text="抽题章节范围" VerticalAlignment="Center"/>
                             <ComboBox x:Name="ChapterScopeCombo" Width="260" HorizontalAlignment="Right" SelectionChanged="ChapterScopeCombo_SelectionChanged"/>
                         </Grid>
+                        <Grid x:Name="FreqScopeRow" Visibility="Collapsed">
+                            <TextBlock Text="抽题考频范围" VerticalAlignment="Center"/>
+                            <ComboBox x:Name="FreqScopeCombo" Width="260" HorizontalAlignment="Right" SelectionChanged="FreqScopeCombo_SelectionChanged"/>
+                        </Grid>
                         <Grid>
                             <TextBlock Text="考试时长限制" VerticalAlignment="Center"/>
                             <ComboBox x:Name="TimeLimitCombo" Width="260" HorizontalAlignment="Right">

@@ -10,6 +10,7 @@ struct BankSearchView: View {
     @EnvironmentObject var store: ExamStore
     @State private var query: String = ""
     @State private var selectedChapter: String = "全部"
+    @State private var selectedFrequency: String = "全部"
     @State private var onlyWrong: Bool = false
     @State private var onlyNoted: Bool = false
 
@@ -20,6 +21,7 @@ struct BankSearchView: View {
         let kw = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return store.allQuestions.filter { q in
             if selectedChapter != "全部" && q.chapterId != selectedChapter { return false }
+            if store.hasFrequencyTags && selectedFrequency != "全部" && !q.matchesFrequency(selectedFrequency) { return false }
             if onlyWrong && !store.isWrongOrKey(q) { return false }
             if onlyNoted && !store.hasNote(for: q.id) { return false }
             if !kw.isEmpty {
@@ -41,6 +43,17 @@ struct BankSearchView: View {
                     }
                 }
                 .frame(maxWidth: 260)
+
+                if store.hasFrequencyTags {
+                    Picker("考频", selection: $selectedFrequency) {
+                        Text("全部考频").tag("全部")
+                        Text("高频").tag("高频")
+                        Text("高+中频").tag("高中频")
+                        Text("中频").tag("中频")
+                        Text("低频").tag("低频")
+                    }
+                    .frame(maxWidth: 130)
+                }
 
                 Toggle("仅看错题/重点", isOn: $onlyWrong)
                     #if os(macOS)
@@ -75,6 +88,15 @@ struct BankSearchView: View {
                                 Text("\(q.chapterLabel) · \(q.source) · \(q.type) · #\(q.id)")
                                     .font(.caption)
                                     .foregroundStyle(palette.textSecondary)
+                                if !q.tag.isEmpty {
+                                    let c: Color = q.tag.contains("高频") ? .orange : (q.tag.contains("中频") ? .blue : .teal)
+                                    Text(q.tag)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(c)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Capsule().fill(c.opacity(0.14)))
+                                }
                                 Spacer()
                                 if store.isWrongOrKey(q) {
                                     Text("错题/重点")

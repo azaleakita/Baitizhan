@@ -8,6 +8,7 @@ namespace AIExamSlash.Pages;
 public sealed partial class BankSearchPage : Page
 {
     private string _selectedChapterId = "all";
+    private string _selectedFrequency = "全部";
 
     public BankSearchPage()
     {
@@ -26,6 +27,20 @@ public sealed partial class BankSearchPage : Page
         foreach (var ch in App.Store.ActiveChapters)
             ChapterCombo.Items.Add(new ComboBoxItem { Content = $"{ch.Label}（{ch.Count}）", Tag = ch.Id });
         ChapterCombo.SelectedIndex = 0;
+
+        FreqCombo.Items.Clear();
+        if (App.Store.HasFrequencyTags)
+        {
+            FreqCombo.Visibility = Visibility.Visible;
+            (string Tag, string Text)[] freqs = { ("全部", "全部考频"), ("高频", "高频"), ("高中频", "高+中频"), ("中频", "中频"), ("低频", "低频") };
+            foreach (var f in freqs) FreqCombo.Items.Add(new ComboBoxItem { Content = f.Text, Tag = f.Tag });
+            FreqCombo.SelectedIndex = 0;
+        }
+        else
+        {
+            FreqCombo.Visibility = Visibility.Collapsed;
+            _selectedFrequency = "全部";
+        }
     }
 
     private void FilterChanged(object sender, TextChangedEventArgs e) => RenderResults();
@@ -35,6 +50,14 @@ public sealed partial class BankSearchPage : Page
         if (ChapterCombo.SelectedItem is ComboBoxItem ci && ci.Tag is string id)
         {
             _selectedChapterId = id;
+            RenderResults();
+        }
+    }
+    private void FreqCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (FreqCombo.SelectedItem is ComboBoxItem ci && ci.Tag is string f)
+        {
+            _selectedFrequency = f;
             RenderResults();
         }
     }
@@ -51,6 +74,7 @@ public sealed partial class BankSearchPage : Page
         var filtered = store.AllQuestions.Where(q =>
         {
             if (_selectedChapterId != "all" && q.ChapterId != _selectedChapterId) return false;
+            if (store.HasFrequencyTags && _selectedFrequency != "全部" && !q.MatchesFrequency(_selectedFrequency)) return false;
             if (onlyWrong && !store.IsWrongOrKey(q)) return false;
             if (!string.IsNullOrEmpty(kw))
             {
@@ -83,9 +107,10 @@ public sealed partial class BankSearchPage : Page
             var stack = new StackPanel { Spacing = 8 };
 
             var header = new Grid();
+            var tagPart = !string.IsNullOrEmpty(q.Tag) ? $"  ·  {q.Tag}" : "";
             header.Children.Add(new TextBlock
             {
-                Text = $"{q.ChapterLabel} · {q.Source} · {q.Type} · #{q.Id}",
+                Text = $"{q.ChapterLabel} · {q.Source} · {q.Type} · #{q.Id}{tagPart}",
                 FontSize = 12,
                 Foreground = pal.TextSecondary
             });

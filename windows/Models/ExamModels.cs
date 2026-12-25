@@ -31,6 +31,29 @@ public sealed class Question
     [JsonIgnore]
     public bool IsChoiceQuestion => (Type == "单选题" || Type == "多选题") && Options.Count > 0;
 
+    /// <summary>归一化考频等级（"高频" / "中频" / "低频" / null），兼容 "低频·易错" 等复合标签</summary>
+    [JsonIgnore]
+    public string? FrequencyLevel
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(Tag)) return null;
+            if (Tag.Contains("高频", StringComparison.Ordinal)) return "高频";
+            if (Tag.Contains("中频", StringComparison.Ordinal)) return "中频";
+            if (Tag.Contains("低频", StringComparison.Ordinal)) return "低频";
+            return null;
+        }
+    }
+
+    /// <summary>判断是否匹配考频筛选项（"全部" / "ALL" / "高频" / "高中频" / "中频" / "低频"）</summary>
+    public bool MatchesFrequency(string filter)
+    {
+        if (string.IsNullOrEmpty(filter) || filter == "全部" || filter == "ALL") return true;
+        var lvl = FrequencyLevel;
+        if (lvl is null) return false;
+        return filter == "高中频" ? (lvl == "高频" || lvl == "中频") : lvl == filter;
+    }
+
     /// <summary>全简答题模式下的标准答案：提取正确选项的实际文本内容（多选用「；」拼接）</summary>
     [JsonIgnore]
     public string ShortAnswerText
@@ -80,6 +103,7 @@ public sealed class PracticeCheckpoint
     [JsonPropertyName("currentQuestionId")] public int CurrentQuestionId { get; set; }
     [JsonPropertyName("currentIndex")] public int CurrentIndex { get; set; }
     [JsonPropertyName("selectedType")] public string SelectedType { get; set; } = "全部";
+    [JsonPropertyName("selectedFrequency")] public string? SelectedFrequency { get; set; }
     [JsonPropertyName("sessionResult")] public Dictionary<int, bool> SessionResult { get; set; } = new();
     [JsonPropertyName("sessionChosen")] public Dictionary<int, string> SessionChosen { get; set; } = new();
     [JsonPropertyName("sessionRevealed")] public List<int> SessionRevealed { get; set; } = new();
