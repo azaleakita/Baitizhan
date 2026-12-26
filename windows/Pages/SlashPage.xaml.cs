@@ -21,6 +21,7 @@ public sealed partial class SlashPage : Page
     private SlashScopeArgs _scope = new("全部题目", "all", null, false);
     private string _selectedType = "全部";
     private string _selectedFrequency = "全部";
+    private string _selectedWrongTier = "ALL";
     private readonly string[] _typeFilters = { "全部", "单选题", "多选题", "判断题", "填空题", "简答题" };
     private readonly (string Key, string Label)[] _freqFilters =
     {
@@ -112,6 +113,8 @@ public sealed partial class SlashPage : Page
         if (_selectedType != "全部") src = src.Where(q => q.Type == _selectedType);
         if (_scope.Mode != "frequency" && _selectedFrequency != "全部")
             src = src.Where(q => q.MatchesFrequency(_selectedFrequency));
+        if (_scope.Mode == "wrong")
+            src = src.Where(q => store.MatchesWrongTier(q.Id, _selectedWrongTier));
         var list = src.ToList();
         if (store.Prefs.ShuffleOrder)
         {
@@ -121,6 +124,10 @@ public sealed partial class SlashPage : Page
                 var j = rng.Next(i + 1);
                 (list[i], list[j]) = (list[j], list[i]);
             }
+        }
+        else if (_scope.Mode == "wrong")
+        {
+            list.Sort(store.CompareWrongSeverity);
         }
         return list;
     }
@@ -135,6 +142,7 @@ public sealed partial class SlashPage : Page
             CurrentIndex = _currentIndex,
             SelectedType = _selectedType,
             SelectedFrequency = _selectedFrequency,
+            SelectedWrongTier = _scope.Mode == "wrong" ? _selectedWrongTier : null,
             SessionResult = new Dictionary<int, bool>(_sessionResult),
             SessionChosen = new Dictionary<int, string>(_sessionChosen),
             SessionRevealed = _sessionRevealed.ToList(),
@@ -158,9 +166,13 @@ public sealed partial class SlashPage : Page
                 _selectedFrequency = "全部";
             else
                 _selectedFrequency = string.IsNullOrEmpty(cp.SelectedFrequency) ? "全部" : cp.SelectedFrequency;
+            _selectedWrongTier = _scope.Mode == "wrong"
+                ? (string.IsNullOrEmpty(cp.SelectedWrongTier) ? "ALL" : cp.SelectedWrongTier)
+                : "ALL";
             var eligible = baseList
                 .Where(q => (_selectedType == "全部" || q.Type == _selectedType)
-                    && (_scope.Mode == "frequency" || q.MatchesFrequency(_selectedFrequency)))
+                    && (_scope.Mode == "frequency" || q.MatchesFrequency(_selectedFrequency))
+                    && (_scope.Mode != "wrong" || _selectedWrongTier == "ALL" || App.Store.MatchesWrongTier(q.Id, _selectedWrongTier) || cp.SessionResult.ContainsKey(q.Id)))
                 .ToList();
             var byId = eligible.ToDictionary(q => q.Id);
             var restored = new List<Question>();
@@ -199,6 +211,7 @@ public sealed partial class SlashPage : Page
 
         _selectedType = "全部";
         _selectedFrequency = "全部";
+        _selectedWrongTier = "ALL";
         RebuildQueue(custom: null, persistCheckpoint: persistIfRebuilt);
     }
 
@@ -223,6 +236,116 @@ public sealed partial class SlashPage : Page
         RenderCurrentQuestion(animateDirection: 0);
     }
 
+    private static Color WrongTierSolidColor(int severity) => severity switch
+    {
+        3 => Color.FromArgb(255, 220, 38, 38),
+        2 => Color.FromArgb(255, 234, 88, 12),
+        1 => Color.FromArgb(255, 37, 99, 235),
+        _ => Color.FromArgb(255, 147, 51, 234)
+    };
+
+    private void RenderWrongTierBar(SurfacePalette pal)
+    {
+        if (_scope.Mode != "wrong")
+        {
+            WrongTierBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var baseList = LoadScopeBaseQuestions();
+        if (baseList.Count == 0)
+        {
+            WrongTierBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        WrongTierBar.Visibility = Visibility.Visible;
+        WrongTierChipsPanel.Children.Clear();
+
+        var isAllSel = _selectedWrongTier == "ALL";
+        var allRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        allRow.Children.Add(new TextBlock
+        {
+            Text = "全部错题",
+            FontSize = 12.5,
+            FontWeight = isAllSel ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+            Foreground = isAllSel ? new SolidColorBrush(Colors.White) : pal.TextPrimary
+        });
+        allRow.Children.Add(new TextBlock
+        {
+            Text = baseList.Count.ToString(),
+            FontSize = 11.5,
+            Opacity = isAllSel ? 0.9 : 0.72,
+            Foreground = isAllSel ? new SolidColorBrush(Colors.White) : pal.TextSecondary,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        var allChip = new Border
+        {
+            CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(12, 5, 12, 5),
+            Background = isAllSel ? pal.Accent : pal.CardFill,
+            BorderBrush = isAllSel ? pal.Accent : pal.CardBorder,
+            BorderThickness = new Thickness(1),
+            Child = allRow
+        };
+        allChip.Tapped += (_, _) =>
+        {
+            _selectedWrongTier = "ALL";
+            RebuildQueue();
+        };
+        WrongTierChipsPanel.Children.Add(allChip);
+
+        foreach (var bucket in App.Store.GetWrongTierBuckets(baseList))
+        {
+            var isSel = _selectedWrongTier == bucket.Key;
+            var solid = WrongTierSolidColor(bucket.Severity);
+            var tintBg = new SolidColorBrush(Color.FromArgb(28, solid.R, solid.G, solid.B));
+            var tintBorder = new SolidColorBrush(Color.FromArgb(95, solid.R, solid.G, solid.B));
+            var fg = isSel ? new SolidColorBrush(Colors.White) : new SolidColorBrush(solid);
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+            row.Children.Add(new Border
+            {
+                Width = 7,
+                Height = 7,
+                CornerRadius = new CornerRadius(4),
+                Background = fg,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            row.Children.Add(new TextBlock
+            {
+                Text = bucket.Label,
+                FontSize = 12.5,
+                FontWeight = isSel ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                Foreground = fg
+            });
+            row.Children.Add(new TextBlock
+            {
+                Text = bucket.Count.ToString(),
+                FontSize = 11.5,
+                Opacity = isSel ? 0.9 : 0.78,
+                Foreground = fg,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            var keyCopy = bucket.Key;
+            var chip = new Border
+            {
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(11, 5, 11, 5),
+                Background = isSel ? new SolidColorBrush(solid) : tintBg,
+                BorderBrush = isSel ? new SolidColorBrush(solid) : tintBorder,
+                BorderThickness = new Thickness(1),
+                Child = row
+            };
+            chip.Tapped += (_, _) =>
+            {
+                _selectedWrongTier = keyCopy;
+                RebuildQueue();
+            };
+            WrongTierChipsPanel.Children.Add(chip);
+        }
+    }
+
     private void RenderCurrentQuestion(int animateDirection)
     {
         var pal = Palette;
@@ -234,6 +357,7 @@ public sealed partial class SlashPage : Page
 
         TopProgressBar.Maximum = Math.Max(1, _queue.Count);
         TopProgressBar.Value = _sessionResult.Count;
+        RenderWrongTierBar(pal);
 
         if (CurrentQuestion is not { } q)
         {
@@ -255,6 +379,7 @@ public sealed partial class SlashPage : Page
                 EmptyStateTitle.Text = "请导入题库";
                 EmptyStateDesc.Text = "支持 Word、TXT、Markdown、HTML、JSON 或直接粘贴试卷与笔记，AI 自动识别题目并生成专属全科诊断提示词";
                 EmptyImportBtn.Visibility = Visibility.Visible;
+                EmptyResetTierBtn.Visibility = Visibility.Collapsed;
             }
             else if (_scope.IsMasteredScope)
             {
@@ -262,6 +387,15 @@ public sealed partial class SlashPage : Page
                 EmptyStateTitle.Text = "还没有已掌握的题目";
                 EmptyStateDesc.Text = "在刷题界面点击右上角「斩杀」，题目就会收纳到这里";
                 EmptyImportBtn.Visibility = Visibility.Collapsed;
+                EmptyResetTierBtn.Visibility = Visibility.Collapsed;
+            }
+            else if (_scope.Mode == "wrong" && _selectedWrongTier != "ALL" && LoadScopeBaseQuestions().Count > 0)
+            {
+                EmptyStateIcon.Glyph = "\uE73E";
+                EmptyStateTitle.Text = $"「{store.FormatWrongTierLabel(_selectedWrongTier)}」分级已刷完";
+                EmptyStateDesc.Text = "可以在上方切换到其他错题分级继续攻克，或查看全部错题";
+                EmptyImportBtn.Visibility = Visibility.Collapsed;
+                EmptyResetTierBtn.Visibility = Visibility.Visible;
             }
             else if (_scope.Mode == "wrong")
             {
@@ -269,6 +403,7 @@ public sealed partial class SlashPage : Page
                 EmptyStateTitle.Text = "错题本已清空";
                 EmptyStateDesc.Text = "当前科目没有待复习的错题，后续答错的题目会自动收录到这里";
                 EmptyImportBtn.Visibility = Visibility.Collapsed;
+                EmptyResetTierBtn.Visibility = Visibility.Collapsed;
             }
             else
             {
@@ -276,6 +411,7 @@ public sealed partial class SlashPage : Page
                 EmptyStateTitle.Text = "暂无符合条件的题目";
                 EmptyStateDesc.Text = "请点击右上角「筛选」切换题型或选择其他章节";
                 EmptyImportBtn.Visibility = Visibility.Collapsed;
+                EmptyResetTierBtn.Visibility = Visibility.Collapsed;
             }
             return;
         }
@@ -321,7 +457,8 @@ public sealed partial class SlashPage : Page
         var filterSuffix = (_scope.Mode != "frequency" && _selectedFrequency != "全部")
             ? (_selectedFrequency == "高中频" ? "  ·  仅看高+中频" : $"  ·  仅看{_selectedFrequency}")
             : "";
-        MetaLeftText.Text = $"{_currentIndex + 1} / {_queue.Count}  ·  {q.ChapterLabel}  ·  {typeBadge}{freqSuffix}{filterSuffix}";
+        var tierSuffix = isWrongScope ? $"  ·  {store.FormatWrongTierLabel(store.GetWrongTierKey(q.Id))}" : "";
+        MetaLeftText.Text = $"{_currentIndex + 1} / {_queue.Count}  ·  {q.ChapterLabel}  ·  {typeBadge}{freqSuffix}{filterSuffix}{tierSuffix}";
         MetaLeftText.Foreground = pal.TextSecondary;
         var slashed = _sessionResult.Values.Count(v => v);
         SlashedCountText.Text = $"已斩 {slashed}";
@@ -928,6 +1065,7 @@ public sealed partial class SlashPage : Page
         if (await dlg.ShowAsync() == ContentDialogResult.Primary)
         {
             FlushPendingNoteSave();
+            _selectedWrongTier = "ALL";
             App.Store.ResetWrongBook();
             RebuildQueue();
             ShowFeedbackBanner(true, "已重置错题本");
@@ -1034,6 +1172,60 @@ public sealed partial class SlashPage : Page
                 fGrid.Children.Add(fb);
             }
             root.Children.Add(fGrid);
+        }
+
+        // 错题分级筛选（按「做 N 错 M」）
+        if (_scope.Mode == "wrong" && baseForFreq.Count > 0)
+        {
+            root.Children.Add(new TextBlock { Text = "错题分级（做X错Y）", FontSize = 12.5, Opacity = 0.72 });
+            var buckets = store.GetWrongTierBuckets(baseForFreq);
+            var tGrid = new Grid { ColumnSpacing = 8, RowSpacing = 8 };
+            tGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            tGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var totalItems = 1 + buckets.Count;
+            var tRows = (totalItems + 1) / 2;
+            for (var r = 0; r < tRows; r++) tGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var allTb = new Button
+            {
+                Content = $"全部错题 ({baseForFreq.Count})",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                CornerRadius = new CornerRadius(7),
+                Style = _selectedWrongTier == "ALL" ? (Style)Application.Current.Resources["AccentButtonStyle"] : null
+            };
+            allTb.Click += (_, _) =>
+            {
+                _selectedWrongTier = "ALL";
+                flyout.Hide();
+                RebuildQueue();
+            };
+            Grid.SetRow(allTb, 0);
+            Grid.SetColumn(allTb, 0);
+            tGrid.Children.Add(allTb);
+
+            for (var i = 0; i < buckets.Count; i++)
+            {
+                var b = buckets[i];
+                var bKey = b.Key;
+                var tb = new Button
+                {
+                    Content = $"{b.Label} ({b.Count})",
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    CornerRadius = new CornerRadius(7),
+                    Style = _selectedWrongTier == bKey ? (Style)Application.Current.Resources["AccentButtonStyle"] : null
+                };
+                tb.Click += (_, _) =>
+                {
+                    _selectedWrongTier = bKey;
+                    flyout.Hide();
+                    RebuildQueue();
+                };
+                var pos = i + 1;
+                Grid.SetRow(tb, pos / 2);
+                Grid.SetColumn(tb, pos % 2);
+                tGrid.Children.Add(tb);
+            }
+            root.Children.Add(tGrid);
         }
 
         // 背景主题（2x2 网格：跟随系统 / 深色 / 浅色 / 护眼米色）
@@ -1359,6 +1551,11 @@ public sealed partial class SlashPage : Page
     private void PrevBtn_Click(object sender, RoutedEventArgs e) => GoPrev();
     private void NextBtn_Click(object sender, RoutedEventArgs e) => GoNext();
     private void EmptyImportBtn_Click(object sender, RoutedEventArgs e) => App.MainWindowInstance?.NavigateToTag("import_bank");
+    private void EmptyResetTierBtn_Click(object sender, RoutedEventArgs e)
+    {
+        _selectedWrongTier = "ALL";
+        RebuildQueue();
+    }
 
     private void QuestionScroll_ManipulationCompleted(object sender, ManipulationCompletedRoutedEventArgs e)
     {

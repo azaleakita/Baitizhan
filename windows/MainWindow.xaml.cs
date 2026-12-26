@@ -118,7 +118,10 @@ public sealed partial class MainWindow : Window
 
             // 2. 错题与掌握
             NavView.MenuItems.Add(new NavigationViewItemHeader { Content = "错题与掌握" });
-            NavView.MenuItems.Add(MakeNavItem("slash_wrong", "错题本", $"{store.WrongQuestions.Count} 题", "\uE7BA"));
+            var wCnt = store.WrongQuestions.Count;
+            var tCnt = store.WrongTierCount;
+            var wSub = (wCnt > 0 && tCnt > 1) ? $"{wCnt} 题 · {tCnt} 级" : $"{wCnt} 题";
+            NavView.MenuItems.Add(MakeNavItem("slash_wrong", "错题本", wSub, "\uE7BA"));
             NavView.MenuItems.Add(MakeNavItem("slash_mastered", "已掌握", $"{store.MasteredQuestions.Count} 题", "\uE73E"));
             NavView.MenuItems.Add(MakeNavItem("slash_fav", "收藏", $"{store.FavoriteQuestions.Count} 题", "\uE734"));
             NavView.MenuItems.Add(MakeNavItem("notes_board", "笔记", $"{store.NotedQuestions.Count} 条便签", "\uE70B"));

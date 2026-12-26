@@ -195,6 +195,74 @@ public sealed class ExamStore
     public IReadOnlyList<Question> WrongQuestions =>
         AllQuestions.Where(q => IsWrongOrKey(q) && !BankState.Mastered.Contains(q.Id)).ToList();
 
+    public string GetWrongTierKey(int questionId)
+    {
+        if (!BankState.History.TryGetValue(questionId, out var r) || r.Attempts <= 0) return "0:0";
+        return $"{r.Attempts}:{r.Wrongs}";
+    }
+
+    public string FormatWrongTierLabel(string key)
+    {
+        if (string.IsNullOrEmpty(key) || key == "ALL") return "全部错题";
+        if (key == "0:0") return "重点未刷";
+        var parts = key.Split(':');
+        return parts.Length == 2 ? $"做 {parts[0]} 错 {parts[1]}" : key;
+    }
+
+    public int GetWrongTierSeverity(int questionId)
+    {
+        if (!BankState.History.TryGetValue(questionId, out var r) || r.Attempts <= 0) return 0;
+        if (r.Wrongs >= 3 || (r.Wrongs >= 2 && r.Wrongs == r.Attempts)) return 3;
+        if (r.Wrongs >= 2 || (r.Attempts == 1 && r.Wrongs == 1)) return 2;
+        return 1;
+    }
+
+    public bool MatchesWrongTier(int questionId, string tierKey)
+    {
+        if (string.IsNullOrEmpty(tierKey) || tierKey == "ALL") return true;
+        return GetWrongTierKey(questionId) == tierKey;
+    }
+
+    public IReadOnlyList<WrongTierBucket> GetWrongTierBuckets(IEnumerable<Question> questions)
+    {
+        var counts = new Dictionary<string, (int Attempts, int Wrongs, int Count)>();
+        foreach (var q in questions)
+        {
+            var has = BankState.History.TryGetValue(q.Id, out var r) && r.Attempts > 0;
+            var a = has ? r!.Attempts : 0;
+            var w = has ? r!.Wrongs : 0;
+            var key = $"{a}:{w}";
+            if (counts.TryGetValue(key, out var existing))
+                counts[key] = (a, w, existing.Count + 1);
+            else
+                counts[key] = (a, w, 1);
+        }
+        var list = counts.Values
+            .Select(v => new WrongTierBucket { Attempts = v.Attempts, Wrongs = v.Wrongs, Count = v.Count })
+            .ToList();
+        list.Sort(WrongTierBucket.CompareSeverity);
+        return list;
+    }
+
+    public int WrongTierCount => GetWrongTierBuckets(WrongQuestions).Count;
+
+    public int CompareWrongSeverity(Question a, Question b)
+    {
+        var hasA = BankState.History.TryGetValue(a.Id, out var ra) && ra.Attempts > 0;
+        var hasB = BankState.History.TryGetValue(b.Id, out var rb) && rb.Attempts > 0;
+        var aa = hasA ? ra!.Attempts : 0;
+        var aw = hasA ? ra!.Wrongs : 0;
+        var ba = hasB ? rb!.Attempts : 0;
+        var bw = hasB ? rb!.Wrongs : 0;
+        if ((aa > 0) != (ba > 0)) return aa > 0 ? -1 : 1;
+        var leftRate = aw * ba;
+        var rightRate = bw * aa;
+        if (leftRate != rightRate) return rightRate.CompareTo(leftRate);
+        if (aw != bw) return bw.CompareTo(aw);
+        if (aa != ba) return ba.CompareTo(aa);
+        return a.Id.CompareTo(b.Id);
+    }
+
     public IReadOnlyList<Question> FavoriteQuestions =>
         AllQuestions.Where(q => BankState.Favorites.Contains(q.Id)).ToList();
 

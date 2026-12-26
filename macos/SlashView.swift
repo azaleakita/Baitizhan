@@ -174,6 +174,7 @@ struct SlashPracticeView: View {
 
     @State private var selectedType: String = "全部"
     @State private var selectedFrequency: String = "全部"
+    @State private var selectedWrongTier: String = "ALL"
     @State private var queue: [Question] = []
     @State private var currentIndex: Int = 0
     @State private var sessionResult: [Int: Bool] = [:]
@@ -240,6 +241,15 @@ struct SlashPracticeView: View {
         return Color.teal
     }
 
+    private func wrongTierColor(severity: Int) -> Color {
+        switch severity {
+        case 3: return .red
+        case 2: return .orange
+        case 1: return .blue
+        default: return .purple
+        }
+    }
+
     private var navTitleText: String {
         if isMasteredScope { return "已掌握" }
         if isWrongScope { return "错题本" }
@@ -286,6 +296,11 @@ struct SlashPracticeView: View {
                 .tint(.accentColor)
                 .padding(.horizontal, 0)
 
+            // 错题本分级快速筛选条（按「做 N 错 M」分层，空分级时仍保持可见方便切换）
+            if isWrongScope && !baseQuestions.isEmpty {
+                wrongTierBar
+            }
+
             if let q = currentQuestion {
                 VStack(spacing: 0) {
                     // 弱化辅助信息行
@@ -314,6 +329,16 @@ struct SlashPracticeView: View {
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        }
+
+                        if isWrongScope {
+                            let tierColor = wrongTierColor(severity: store.wrongTierSeverity(for: q.id))
+                            Text(store.wrongTierLabel(for: store.wrongTierKey(for: q.id)))
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(tierColor)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(tierColor.opacity(0.14)))
                         }
 
                         if store.allShortAnswerMode {
@@ -546,6 +571,22 @@ struct SlashPracticeView: View {
                 }
                 .padding(32)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if isWrongScope && !baseQuestions.isEmpty && selectedWrongTier != "ALL" {
+                VStack(spacing: 14) {
+                    ContentUnavailableView(
+                        "「\(store.wrongTierLabel(for: selectedWrongTier))」分级已刷完",
+                        systemImage: "checkmark.circle",
+                        description: Text("可以在上方切换到其他错题分级继续攻克，或查看全部错题")
+                    )
+                    Button("查看全部错题") {
+                        selectedWrongTier = "ALL"
+                        rebuildQueue()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                }
+                .padding(32)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ContentUnavailableView(
                     isMasteredScope ? "还没有已掌握的题目" : (isWrongScope ? "错题本已清空" : "暂无符合条件的题目"),
@@ -672,6 +713,7 @@ struct SlashPracticeView: View {
         .alert("确认重置《\(store.activeBank.name)》错题本？", isPresented: $showResetWrongConfirm) {
             Button("取消", role: .cancel) {}
             Button("确定重置", role: .destructive) {
+                selectedWrongTier = "ALL"
                 store.resetWrongBook()
                 rebuildQueue()
                 feedbackIsRight = true
@@ -1272,6 +1314,57 @@ struct SlashPracticeView: View {
                 }
             }
 
+            if isWrongScope && !baseQuestions.isEmpty {
+                let buckets = store.wrongTierBuckets(from: baseQuestions)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("错题分级（做X错Y）")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                        let isAllSel = (selectedWrongTier == "ALL")
+                        Button {
+                            selectedWrongTier = "ALL"
+                            rebuildQueue()
+                        } label: {
+                            Text("全部错题 (\(baseQuestions.count))")
+                                .font(.caption.weight(isAllSel ? .semibold : .regular).monospacedDigit())
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(isAllSel ? Color.accentColor : Color.primary.opacity(0.08))
+                                )
+                                .foregroundStyle(isAllSel ? Color.white : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+
+                        ForEach(buckets) { b in
+                            let isSel = (selectedWrongTier == b.id)
+                            let tColor = wrongTierColor(severity: b.severity)
+                            Button {
+                                selectedWrongTier = b.id
+                                rebuildQueue()
+                            } label: {
+                                Text("\(b.label) (\(b.count))")
+                                    .font(.caption.weight(isSel ? .semibold : .regular).monospacedDigit())
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .fill(isSel ? tColor : tColor.opacity(0.11))
+                                    )
+                                    .foregroundStyle(isSel ? Color.white : tColor)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+
             Divider()
 
             VStack(alignment: .leading, spacing: 8) {
@@ -1351,6 +1444,78 @@ struct SlashPracticeView: View {
         .padding(20)
         .frame(width: isCompactWidth ? nil : 390)
         .frame(maxWidth: isCompactWidth ? 360 : 390)
+    }
+
+    // MARK: - Wrong Book Tiering Bar
+
+    private var wrongTierBar: some View {
+        let buckets = store.wrongTierBuckets(from: baseQuestions)
+        return VStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    let isAllSel = (selectedWrongTier == "ALL")
+                    Button {
+                        selectedWrongTier = "ALL"
+                        rebuildQueue()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text("全部错题")
+                                .font(.caption.weight(isAllSel ? .semibold : .medium))
+                            Text("\(baseQuestions.count)")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .opacity(isAllSel ? 0.9 : 0.72)
+                        }
+                        .foregroundStyle(isAllSel ? Color.white : palette.textPrimary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isAllSel ? Color.accentColor : palette.cardFill)
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .strokeBorder(isAllSel ? Color.accentColor : palette.cardBorder, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+
+                    ForEach(buckets) { bucket in
+                        let isSel = (selectedWrongTier == bucket.id)
+                        let tColor = wrongTierColor(severity: bucket.severity)
+                        Button {
+                            selectedWrongTier = bucket.id
+                            rebuildQueue()
+                        } label: {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(isSel ? Color.white : tColor)
+                                    .frame(width: 7, height: 7)
+                                Text(bucket.label)
+                                    .font(.caption.weight(isSel ? .semibold : .medium).monospacedDigit())
+                                Text("\(bucket.count)")
+                                    .font(.caption2.weight(.semibold).monospacedDigit())
+                                    .opacity(isSel ? 0.9 : 0.78)
+                            }
+                            .foregroundStyle(isSel ? Color.white : tColor)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(isSel ? tColor : tColor.opacity(0.11))
+                            )
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(isSel ? tColor : tColor.opacity(0.35), lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, isCompactWidth ? 16 : 36)
+                .padding(.vertical, 9)
+            }
+            Divider()
+        }
     }
 
     // MARK: - Practice Answer Sheet Popover
@@ -1523,6 +1688,7 @@ struct SlashPracticeView: View {
             currentIndex: currentIndex,
             selectedType: selectedType,
             selectedFrequency: selectedFrequency,
+            selectedWrongTier: isWrongScope ? selectedWrongTier : nil,
             sessionResult: sessionResult,
             sessionChosen: sessionChosen,
             sessionRevealed: Array(sessionRevealed),
@@ -1559,9 +1725,11 @@ struct SlashPracticeView: View {
             } else {
                 selectedFrequency = cp.selectedFrequency ?? "全部"
             }
+            selectedWrongTier = isWrongScope ? (cp.selectedWrongTier ?? "ALL") : "ALL"
             let eligible = baseQuestions.filter { q in
                 (selectedType == "全部" || q.type == selectedType)
                 && (lockedFrequency != nil || q.matchesFrequency(selectedFrequency))
+                && (!isWrongScope || selectedWrongTier == "ALL" || store.matchesWrongTier(q.id, tierKey: selectedWrongTier) || cp.sessionResult[q.id] != nil)
             }
             let byId = Dictionary(uniqueKeysWithValues: eligible.map { ($0.id, $0) })
             var restored = cp.queueIds.compactMap { byId[$0] }
@@ -1593,6 +1761,7 @@ struct SlashPracticeView: View {
 
         selectedType = "全部"
         selectedFrequency = "全部"
+        selectedWrongTier = "ALL"
         rebuildQueue(persistCheckpoint: persistIfRebuilt)
     }
 
@@ -1609,8 +1778,13 @@ struct SlashPracticeView: View {
         var list = custom ?? baseQuestions.filter { q in
             (selectedType == "全部" || q.type == selectedType)
             && (lockedFrequency != nil || q.matchesFrequency(selectedFrequency))
+            && (!isWrongScope || store.matchesWrongTier(q.id, tierKey: selectedWrongTier))
         }
-        if store.shuffleOrder { list.shuffle() }
+        if store.shuffleOrder {
+            list.shuffle()
+        } else if custom == nil && isWrongScope {
+            list.sort(by: store.isWrongQuestionMoreSevere)
+        }
         queue = list
         currentIndex = 0
         sessionResult = [:]

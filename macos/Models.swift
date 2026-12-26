@@ -104,12 +104,43 @@ struct StudyRecord: Codable {
     var lastWrongChoice: String = ""
 }
 
+struct WrongTierBucket: Identifiable, Hashable {
+    let attempts: Int
+    let wrongs: Int
+    let count: Int
+
+    var id: String { "\(attempts):\(wrongs)" }
+    var label: String { attempts == 0 ? "重点未刷" : "做 \(attempts) 错 \(wrongs)" }
+    var severity: Int {
+        if attempts == 0 { return 0 }
+        if wrongs >= 3 || (wrongs >= 2 && wrongs == attempts) { return 3 }
+        if wrongs >= 2 || (attempts == 1 && wrongs == 1) { return 2 }
+        return 1
+    }
+
+    static func isMoreSevere(_ lhs: WrongTierBucket, _ rhs: WrongTierBucket) -> Bool {
+        if (lhs.attempts > 0) != (rhs.attempts > 0) {
+            return lhs.attempts > 0
+        }
+        let leftRate = lhs.wrongs * rhs.attempts
+        let rightRate = rhs.wrongs * lhs.attempts
+        if leftRate != rightRate {
+            return leftRate > rightRate
+        }
+        if lhs.wrongs != rhs.wrongs {
+            return lhs.wrongs > rhs.wrongs
+        }
+        return lhs.attempts > rhs.attempts
+    }
+}
+
 struct PracticeCheckpoint: Codable {
     var queueIds: [Int]
     var currentQuestionId: Int
     var currentIndex: Int
     var selectedType: String
     var selectedFrequency: String? = nil
+    var selectedWrongTier: String? = nil
     var sessionResult: [Int: Bool]
     var sessionChosen: [Int: String]
     var sessionRevealed: [Int]
@@ -1443,6 +1474,79 @@ final class ExamStore: ObservableObject {
     var masteredQuestions: [Question] { allQuestions.filter { mastered.contains($0.id) } }
     var wrongQuestions: [Question] { allQuestions.filter { isWrongOrKey($0) && !mastered.contains($0.id) } }
     var newWrongCount: Int { history.values.filter { $0.wrongs > 0 }.count }
+
+    func wrongTierKey(for questionId: Int) -> String {
+        guard let rec = history[questionId], rec.attempts > 0 else { return "0:0" }
+        return "\(rec.attempts):\(rec.wrongs)"
+    }
+
+    func wrongTierLabel(for key: String) -> String {
+        if key == "ALL" || key.isEmpty { return "全部错题" }
+        if key == "0:0" { return "重点未刷" }
+        let parts = key.split(separator: ":")
+        if parts.count == 2 {
+            return "做 \(parts[0]) 错 \(parts[1])"
+        }
+        return key
+    }
+
+    func wrongTierSeverity(for questionId: Int) -> Int {
+        guard let rec = history[questionId], rec.attempts > 0 else { return 0 }
+        if rec.wrongs >= 3 || (rec.wrongs >= 2 && rec.wrongs == rec.attempts) { return 3 }
+        if rec.wrongs >= 2 || (rec.attempts == 1 && rec.wrongs == 1) { return 2 }
+        return 1
+    }
+
+    func matchesWrongTier(_ questionId: Int, tierKey: String) -> Bool {
+        if tierKey == "ALL" || tierKey.isEmpty { return true }
+        return wrongTierKey(for: questionId) == tierKey
+    }
+
+    func wrongTierBuckets(from questions: [Question]) -> [WrongTierBucket] {
+        var counts: [String: (attempts: Int, wrongs: Int, count: Int)] = [:]
+        for q in questions {
+            let rec = history[q.id]
+            let a = (rec != nil && rec!.attempts > 0) ? rec!.attempts : 0
+            let w = a > 0 ? rec!.wrongs : 0
+            let key = "\(a):\(w)"
+            if let existing = counts[key] {
+                counts[key] = (a, w, existing.count + 1)
+            } else {
+                counts[key] = (a, w, 1)
+            }
+        }
+        return counts.values
+            .map { WrongTierBucket(attempts: $0.attempts, wrongs: $0.wrongs, count: $0.count) }
+            .sorted(by: WrongTierBucket.isMoreSevere)
+    }
+
+    var wrongTierCount: Int {
+        wrongTierBuckets(from: wrongQuestions).count
+    }
+
+    func isWrongQuestionMoreSevere(_ a: Question, _ b: Question) -> Bool {
+        let ra = history[a.id]
+        let rb = history[b.id]
+        let aa = (ra != nil && ra!.attempts > 0) ? ra!.attempts : 0
+        let aw = aa > 0 ? ra!.wrongs : 0
+        let ba = (rb != nil && rb!.attempts > 0) ? rb!.attempts : 0
+        let bw = ba > 0 ? rb!.wrongs : 0
+        if (aa > 0) != (ba > 0) {
+            return aa > 0
+        }
+        let leftRate = aw * ba
+        let rightRate = bw * aa
+        if leftRate != rightRate {
+            return leftRate > rightRate
+        }
+        if aw != bw {
+            return aw > bw
+        }
+        if aa != ba {
+            return aa > ba
+        }
+        return a.id < b.id
+    }
 
     func remainingCountForChapter(_ chId: String) -> Int {
         activePracticeQuestions.filter { $0.chapterId == chId }.count

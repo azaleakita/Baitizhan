@@ -9,6 +9,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
@@ -73,8 +74,25 @@
         <!-- 顶部细线性进度条 -->
         <ProgressBar x:Name="TopProgressBar" Grid.Row="1" Minimum="0" Maximum="1" Value="0" Height="3"/>
 
+        <!-- 错题本分级快速筛选条（按「做 N 错 M」分层，空分级时仍保持可见） -->
+        <Border
+            x:Name="WrongTierBar"
+            Grid.Row="2"
+            Visibility="Collapsed"
+            BorderThickness="0,0,0,1"
+            BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+            Padding="32,8">
+            <ScrollViewer
+                HorizontalScrollMode="Auto"
+                HorizontalScrollBarVisibility="Hidden"
+                VerticalScrollMode="Disabled"
+                VerticalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="WrongTierChipsPanel" Orientation="Horizontal" Spacing="8"/>
+            </ScrollViewer>
+        </Border>
+
         <!-- 主体刷题区（支持滑动切题动画 + 顶部浮标反馈） -->
-        <Grid Grid.Row="2" x:Name="StageContainer">
+        <Grid Grid.Row="3" x:Name="StageContainer">
             <!-- 正常刷题内容 -->
             <Grid x:Name="PracticeContentGrid">
                 <Grid.RowDefinitions>
@@ -309,6 +327,15 @@
                     Padding="20,9"
                     CornerRadius="8"
                     Click="EmptyImportBtn_Click"/>
+                <Button
+                    x:Name="EmptyResetTierBtn"
+                    Content="查看全部错题"
+                    Style="{StaticResource AccentButtonStyle}"
+                    HorizontalAlignment="Center"
+                    Visibility="Collapsed"
+                    Padding="20,9"
+                    CornerRadius="8"
+                    Click="EmptyResetTierBtn_Click"/>
             </StackPanel>
 
             <!-- 顶部醒目答题反馈浮标 -->
@@ -328,8 +355,8 @@
             </Border>
         </Grid>
 
-        <!-- 底部操作栏：上一题 / 快捷键提示 / 下一题 -->
-        <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" Padding="36,14">
+        <!-- 底部操作栏：上一题 / 答题卡 / 下一题 -->
+        <Border Grid.Row="4" BorderThickness="0,1,0,0" BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" Padding="36,14">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>

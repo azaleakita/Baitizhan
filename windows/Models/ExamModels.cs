@@ -97,6 +97,38 @@ public sealed class StudyRecord
     [JsonPropertyName("lastWrongChoice")] public string LastWrongChoice { get; set; } = "";
 }
 
+public sealed class WrongTierBucket
+{
+    public int Attempts { get; init; }
+    public int Wrongs { get; init; }
+    public int Count { get; init; }
+
+    public string Key => $"{Attempts}:{Wrongs}";
+    public string Label => Attempts == 0 ? "重点未刷" : $"做 {Attempts} 错 {Wrongs}";
+    public int Severity
+    {
+        get
+        {
+            if (Attempts == 0) return 0;
+            if (Wrongs >= 3 || (Wrongs >= 2 && Wrongs == Attempts)) return 3;
+            if (Wrongs >= 2 || (Attempts == 1 && Wrongs == 1)) return 2;
+            return 1;
+        }
+    }
+
+    public static int CompareSeverity(WrongTierBucket a, WrongTierBucket b)
+    {
+        var aHas = a.Attempts > 0;
+        var bHas = b.Attempts > 0;
+        if (aHas != bHas) return aHas ? -1 : 1;
+        var leftRate = a.Wrongs * b.Attempts;
+        var rightRate = b.Wrongs * a.Attempts;
+        if (leftRate != rightRate) return rightRate.CompareTo(leftRate);
+        if (a.Wrongs != b.Wrongs) return b.Wrongs.CompareTo(a.Wrongs);
+        return b.Attempts.CompareTo(a.Attempts);
+    }
+}
+
 public sealed class PracticeCheckpoint
 {
     [JsonPropertyName("queueIds")] public List<int> QueueIds { get; set; } = new();
@@ -104,6 +136,7 @@ public sealed class PracticeCheckpoint
     [JsonPropertyName("currentIndex")] public int CurrentIndex { get; set; }
     [JsonPropertyName("selectedType")] public string SelectedType { get; set; } = "全部";
     [JsonPropertyName("selectedFrequency")] public string? SelectedFrequency { get; set; }
+    [JsonPropertyName("selectedWrongTier")] public string? SelectedWrongTier { get; set; }
     [JsonPropertyName("sessionResult")] public Dictionary<int, bool> SessionResult { get; set; } = new();
     [JsonPropertyName("sessionChosen")] public Dictionary<int, string> SessionChosen { get; set; } = new();
     [JsonPropertyName("sessionRevealed")] public List<int> SessionRevealed { get; set; } = new();

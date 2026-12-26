@@ -107,7 +107,10 @@ struct RootSplitView: View {
                 }
 
                 Section("错题与掌握") {
-                    sidebarRow(title: "错题本", subtitle: "\(store.wrongQuestions.count) 题", icon: "exclamationmark.triangle")
+                    let wrongCnt = store.wrongQuestions.count
+                    let tierCnt = store.wrongTierCount
+                    let wrongSub = (wrongCnt > 0 && tierCnt > 1) ? "\(wrongCnt) 题 · \(tierCnt) 级" : "\(wrongCnt) 题"
+                    sidebarRow(title: "错题本", subtitle: wrongSub, icon: "exclamationmark.triangle")
                         .tag(SidebarDestination.slashWrong)
                     sidebarRow(title: "已掌握", subtitle: "\(store.masteredQuestions.count) 题", icon: "checkmark.seal.fill")
                         .tag(SidebarDestination.slashMastered)
